@@ -83,9 +83,8 @@ export function toSnapshot(res: unknown): UsageSnapshot {
     rate_limits_available?: unknown;
     rate_limits?: unknown;
   };
-  const available = r.rate_limits_available === true;
   const limits =
-    available && typeof r.rate_limits === 'object' && r.rate_limits !== null
+    r.rate_limits_available === true && typeof r.rate_limits === 'object' && r.rate_limits !== null
       ? (r.rate_limits as {
           five_hour?: unknown;
           seven_day?: unknown;
@@ -104,7 +103,7 @@ export function toSnapshot(res: unknown): UsageSnapshot {
 
   return {
     subscriptionType: str(r.subscription_type),
-    available,
+    available: limits !== null,
     fiveHour: limits ? window_(limits.five_hour) : null,
     sevenDay: limits ? window_(limits.seven_day) : null,
     modelScoped,
@@ -161,6 +160,12 @@ class UsageProbe {
         return this.fail();
       }
       const snapshot = toSnapshot(await fn.call(q));
+      if (!snapshot.available) {
+        // 常駐の CLI は一度ログインを見失うと、資格情報が戻っても「利用不可」を返し続ける
+        // (2026-12-26 実測)。例外と同じく捨てて、次回は新しいプロセスで取り直す
+        this.disposeQuery();
+        return this.fail();
+      }
       this.failures = 0;
       this.cache = snapshot;
       return snapshot;
@@ -198,7 +203,8 @@ class UsageProbe {
     const q = this.q;
     this.q = null;
     try {
-      void q?.interrupt?.();
+      // interrupt() ではプロセスが残る。作り直すたびに溜まらないよう終了させる
+      q?.close();
     } catch {
       // 既に死んでいる — 次回 ensureQuery で作り直す
     }
