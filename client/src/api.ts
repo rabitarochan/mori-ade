@@ -23,6 +23,7 @@ import type {
   StashEntry,
   StatusFile,
   TagInfo,
+  AgentKind,
   AgentResumableSession,
   SessionHistoryEntry,
   TerminalSession,
@@ -322,7 +323,7 @@ export const api = {
     request<{ configs: Array<{ name: string; type: string; request: 'launch' | 'attach' }>; warnings: string[]; default: { available: boolean } }>(
       `/api/debug/configs?root=${q(root)}&file=${q(file)}`,
     ),
-  createAgent: (cwd: string, resume?: string) => post<TerminalSession>('/api/agents', { cwd, resume }),
+  createAgent: (cwd: string, resume?: string, agent?: AgentKind) => post<TerminalSession>('/api/agents', { cwd, resume, agent }),
   /** worktree の以前の会話 (新しい順)。CLI・エージェント・VS Code 拡張のどれで始めたものも載る */
   sessionHistory: (dir: string) => request<SessionHistoryEntry[]>(`/api/sessions/history?dir=${q(dir)}`),
   /** 以前の会話の続きを、ターミナルの Claude Code で開く。409 = 別のタブが開いている */

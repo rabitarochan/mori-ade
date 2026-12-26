@@ -48,11 +48,13 @@ function NewTabMenu({
   onShell,
   onClaude,
   onAgent,
+  onCodex,
 }: {
   busy: boolean;
   onShell: () => void;
   onClaude: () => void;
   onAgent: () => void;
+  onCodex: () => void;
 }) {
   const t = useT();
   return (
@@ -74,6 +76,10 @@ function NewTabMenu({
         <DropdownMenuItem onSelect={onAgent}>
           <span className="codicon codicon-comment-discussion" />
           {t('pane.menuAgent')}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onCodex}>
+          <span className="codicon codicon-openai" />
+          Codex
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -271,6 +277,7 @@ export default function SidePane({
                 onShell={() => launch(group.id, () => actions.openTerminalInPane(leafId, side))}
                 onClaude={() => launch(group.id, () => actions.openTerminalInPane(leafId, side, 'claude'))}
                 onAgent={() => launch(group.id, () => actions.openChatInPane(leafId, side))}
+                onCodex={() => launch(group.id, () => actions.openChatInPane(leafId, side, undefined, 'codex'))}
               />
               <button
                 className="icon-btn"
@@ -302,6 +309,9 @@ export default function SidePane({
                 onClick={() => launch(group.id, () => actions.openChatInPane(leafId, side))}
               >
                 {t('pane.newAgentButton')}
+              </button>
+              <button disabled={busy} onClick={() => launch(group.id, () => actions.openChatInPane(leafId, side, undefined, 'codex'))}>
+                + Codex
               </button>
             </div>
             {history.entries !== null && history.entries.length > 0 && (

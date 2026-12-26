@@ -244,6 +244,7 @@ export const FILES_STRINGS = {
 
   // ---- エージェント (ChatPanel / ChatView — Agent SDK セッション) ----
   'chat.newSession': { ja: '新しいセッション', en: 'New session' },
+  'chat.newCodexSession': { ja: '新しい Codex セッション', en: 'New Codex session' },
   'chat.empty': { ja: 'エージェントセッションがありません', en: 'No agent sessions' },
   'chat.startHint': {
     ja: '指示を送信してエージェントを開始します',

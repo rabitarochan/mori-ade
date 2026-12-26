@@ -14,7 +14,7 @@ import { create } from 'zustand';
 import { useAgentEvents } from '../agentEvents';
 import { api } from '../api';
 import { useDeck } from '../store';
-import type { TerminalSession } from '../types';
+import type { AgentKind, TerminalSession } from '../types';
 import { recordSessionKinds } from './sessionKinds';
 
 // /ws/events が死んでいる (半死ソケット等) ときの保険。通常はプッシュだけで顔ぶれが揃う。
@@ -106,13 +106,14 @@ export async function createTerminalIn(
   return session;
 }
 
-/** worktree `cwd` にエージェント (SDK チャット) を作る。`place` の決まりは createTerminalIn と同じ。 */
+/** worktree `cwd` にエージェント (チャット。agent 無指定は Claude) を作る。`place` の決まりは createTerminalIn と同じ。 */
 export async function createAgentIn(
   cwd: string,
   place?: (session: TerminalSession) => void,
   resume?: string,
+  agent?: AgentKind,
 ): Promise<TerminalSession> {
-  const session = await api.createAgent(cwd, resume);
+  const session = await api.createAgent(cwd, resume, agent);
   recordSessionKinds([session]);
   place?.(session);
   await reloadAllSessions();

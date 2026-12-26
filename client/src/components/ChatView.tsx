@@ -1079,15 +1079,20 @@ export default function ChatView({
                   ))}
                 </>
               )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => send({ type: 'setThinking', enabled: !meta.thinking })}>
-                {t('chat.modelMenuThinking')}
-                {meta.thinking && <Check className="ml-auto text-primary" />}
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => send({ type: 'setRemote', enabled: !meta.remoteUrl })}>
-                {t('chat.modelMenuRemote')}
-                {meta.remoteUrl && <Check className="ml-auto text-primary" />}
-              </DropdownMenuItem>
+              {/* Codex には Thinking の切替もリモートコントロールも無い */}
+              {!meta.agent && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => send({ type: 'setThinking', enabled: !meta.thinking })}>
+                    {t('chat.modelMenuThinking')}
+                    {meta.thinking && <Check className="ml-auto text-primary" />}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => send({ type: 'setRemote', enabled: !meta.remoteUrl })}>
+                    {t('chat.modelMenuRemote')}
+                    {meta.remoteUrl && <Check className="ml-auto text-primary" />}
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         ) : (

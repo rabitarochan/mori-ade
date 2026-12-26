@@ -201,7 +201,7 @@ export function useWorkspaceTiles(workspaceId: string, sessions: TerminalSession
       openTerminal: (run, leafId, view = 'term') =>
         open(view, leafId, (cwd, place) => createTerminalIn(cwd, run, place)),
 
-      openChat: (leafId, resume) => open('chat', leafId, (cwd, place) => createAgentIn(cwd, place, resume)),
+      openChat: (leafId, resume, agent) => open('chat', leafId, (cwd, place) => createAgentIn(cwd, place, resume, agent)),
 
       move: (srcId, targetId, zone) =>
         applyDoc((doc) => {
@@ -263,11 +263,11 @@ export function useWorkspaceTiles(workspaceId: string, sessions: TerminalSession
         await createFor(leaf.root, { leafId, pane: side }, (place) => createTerminalIn(leaf.root, run, place));
       },
 
-      openChatInPane: async (leafId, side, resume) => {
+      openChatInPane: async (leafId, side, resume, agent) => {
         const leaf = findLeaf(current()?.root ?? null, leafId);
         if (!leaf) return;
         applyDoc(layoutOf((l) => setPaneOpenIn(l, leafId, side, true)));
-        await createFor(leaf.root, { leafId, pane: side }, (place) => createAgentIn(leaf.root, place, resume));
+        await createFor(leaf.root, { leafId, pane: side }, (place) => createAgentIn(leaf.root, place, resume, agent));
       },
 
       resumeInPane: async (leafId, side, as, sessionId) => {

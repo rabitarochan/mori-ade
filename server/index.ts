@@ -1939,7 +1939,7 @@ app.get('/api/terminals/:id/screen', (req, res) => {
   if (!found) res.status(404).json({ error: 'ターミナルが見つかりません' });
 });
 
-// chat (Agent SDK) セッションの作成 / 再開。一覧・kill は /api/terminals に相乗りする
+// chat (Agent SDK / Codex) セッションの作成 / 再開。一覧・kill は /api/terminals に相乗りする
 app.post('/api/agents', asyncHandler(async (req, res) => {
   const resume = typeof req.body.resume === 'string' && req.body.resume ? req.body.resume : undefined;
   if (resume) {
@@ -1964,7 +1964,7 @@ app.post('/api/agents', asyncHandler(async (req, res) => {
     res.json(agentManager.resumeConversation(cwd, entry.sessionId, { title: entry.title || 'Claude Agent', events }));
     return;
   }
-  res.json(agentManager.create(cwd));
+  res.json(agentManager.create(cwd, undefined, req.body.agent === 'codex' ? 'codex' : undefined));
 }));
 
 // タイムラインカードからの許可要求 / AskUserQuestion への回答 (/ws/agent の 'permission' と同じ経路)。

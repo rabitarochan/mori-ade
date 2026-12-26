@@ -1,6 +1,7 @@
 // タイルの操作の窓口。ワークスペース 1 つぶん (useWorkspaceTiles が作る) を、タイルの
 // グリッドとその中身 (TileGrid / TilePane / TileWorkspace / SidePane) へ渡す。
 
+import type { AgentKind } from '../types';
 import type { ResumeAs } from './allSessions';
 import type { DropZone } from './dropZones';
 import type { PaneSide, SessionOwner, TileLayout, TileOwner, TileView } from './tileTree';
@@ -38,7 +39,7 @@ export interface TileActions {
    * Switches the tile to the chat view and activates the new tab. resume に保存済み
    * セッションの deckId を渡すと再開になる。
    */
-  openChat: (leafId?: string, resume?: string) => Promise<void>;
+  openChat: (leafId?: string, resume?: string, agent?: AgentKind) => Promise<void>;
   /**
    * DnD でのレイアウト再構成: src タイルを target の上下左右へ分割挿入、
    * または center で位置交換。中身は leaf.id 追従の Portal なので remount しない。
@@ -76,7 +77,7 @@ export interface TileActions {
   /** ペインに新しいターミナルを作る (ペインが閉じていれば開く)。 */
   openTerminalInPane: (leafId: string, side: PaneSide, run?: string) => Promise<void>;
   /** ペインに新しいエージェント (SDK チャット) を作る。resume で保存済みセッションを再開。 */
-  openChatInPane: (leafId: string, side: PaneSide, resume?: string) => Promise<void>;
+  openChatInPane: (leafId: string, side: PaneSide, resume?: string, agent?: AgentKind) => Promise<void>;
   /**
    * ペインに、以前の会話 (Claude Code の会話 ID) の続きを開く。as で形を選ぶ:
    * 'cli' = ターミナルの Claude Code / 'agent' = エージェント。その会話を別のタブが
