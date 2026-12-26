@@ -205,7 +205,7 @@ export default function TileWorkspace({
                   visible={shows('chat')}
                   onActivate={(id) => actions.setActiveSession(leaf.id, id)}
                   onCloseTab={(id) => actions.closeSessionTab(leaf.id, id)}
-                  create={(resume) => actions.openChat(leaf.id, resume)}
+                  create={(resume, agent) => actions.openChat(leaf.id, resume, agent)}
                   contentKeyOf={(id) => contentKey('chat', id)}
                   acceptsForeign={(drag) => fromElsewhere(drag) && drag.scope === 'chat'}
                   onForeignDrop={adopt}

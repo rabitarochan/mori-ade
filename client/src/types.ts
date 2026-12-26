@@ -380,6 +380,9 @@ export interface AgentPermissionRequest {
   canAlways: boolean;
 }
 
+/** Claude 以外のエージェント (チャット)。無指定は Claude */
+export type AgentKind = 'codex';
+
 export interface AgentSessionMeta {
   model: string | null;
   permissionMode: string | null;
@@ -391,6 +394,8 @@ export interface AgentSessionMeta {
   modelChoice?: string | null;
   /** 会話を圧縮している最中か (SDK チャットのみ) */
   compacting?: boolean;
+  /** 相手が Codex か。無ければ Claude */
+  agent?: AgentKind;
 }
 
 /** コンテキスト使用量 (server/agentSession.ts stats と手動同期) */
@@ -453,4 +458,5 @@ export interface AgentResumableSession {
   savedAt: number;
   /** 最初の指示の先頭 (1 行・80 文字まで)。無ければ空文字 */
   preview: string;
+  agent?: AgentKind;
 }

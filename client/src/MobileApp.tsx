@@ -136,7 +136,10 @@ export default function MobileApp() {
                     <span className="codicon codicon-history" />
                     <span className="m-item-body">
                       {/* title はどれも同じなので、最初の指示で見分ける */}
-                      <span className="m-item-name">{r.preview || r.title}</span>
+                      <span className="m-item-name">
+                        {r.agent === 'codex' && 'Codex: '}
+                        {r.preview || r.title}
+                      </span>
                       <span className="m-item-cwd">
                         {baseName(r.cwd)} · {new Date(r.savedAt).toLocaleString()}
                       </span>

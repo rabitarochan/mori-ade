@@ -1,6 +1,6 @@
 # Mori
 
-A deck for managing Claude Code agents running across multiple Git repositories and multiple worktrees.
+A deck for managing Claude Code and Codex agents running across multiple Git repositories and multiple worktrees.
 
 There are two ways to start Claude Code, and **both keep using your subscription** (no API key involved):
 
@@ -9,6 +9,19 @@ There are two ways to start Claude Code, and **both keep using your subscription
   (streaming output, tool cards, permission dialogs).
   Authentication is left entirely to your own `claude /login` (subscription OAuth); the deck never touches your credentials.
   If `ANTHROPIC_API_KEY` is set, the SDK prefers it and **you get billed per token**, so the server warns about it at startup.
+
+**Codex** runs in the same chat UI (tool cards, diffs, permission prompts, plan mode, models and effort, resuming after a
+restart), through its ACP adapter. Mori detects the adapter but does not bundle it:
+
+```sh
+npm install -g @agentclientprotocol/codex-acp
+codex-acp login      # your ChatGPT subscription; Mori never touches the credentials
+```
+
+Then choose **Codex** next to the button that starts an agent. The permission modes map to Codex's own: Manual = read-only
+with approval, Accept edits = workspace-write, Plan = read-only plus Codex's plan mode, Auto = Codex's agent mode with its
+automatic review. Full access is not offered. Status detection for a Codex TUI typed into a terminal, the usage bar, and
+the "Previous sessions" list of a pane cover Claude Code only; resume a Codex chat from the Agent view.
 
 ## Architecture
 
@@ -20,6 +33,8 @@ There are two ways to start Claude Code, and **both keep using your subscription
     (`/ws/agent?id=`) as structured events (text deltas, tool_use, permission requests). Status comes straight from
     the SDK message stream — no heuristics needed. Permission prompts are resolved by forwarding `canUseTool` to the
     client's permission dialog.
+  - Codex chats start `codex-acp` and speak the Agent Client Protocol (JSON-RPC over stdio). `server/codexQuery.ts`
+    translates it into the same messages as the Claude Agent SDK, so everything above it is shared.
   - Agent status is detected two ways (hooks win; heuristics are the fallback):
     - **Claude Code hooks**: launching via "✦ Start Claude" injects `claude --settings ~/.mori/hook-settings.json`.
       Each hook event (SessionStart / UserPromptSubmit / PreToolUse / PostToolUse / Notification / Stop / SessionEnd)

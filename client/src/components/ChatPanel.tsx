@@ -3,7 +3,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/compon
 import { api } from '../api';
 import { useT } from '../i18n';
 import type { TabDrag } from '../layout/tabDnd';
-import type { AgentResumableSession, TerminalSession } from '../types';
+import type { AgentKind, AgentResumableSession, TerminalSession } from '../types';
 import ChatView from './ChatView';
 import StatusBadge from './StatusBadge';
 import SessionTabsPanel from './tabs/SessionTabsPanel';
@@ -39,6 +39,7 @@ function ResumeList({
         <div key={record.deckId} className="chat-resume-item">
           {/* タイトルはどのセッションも同じなので、最初の指示で見分ける */}
           <span className="chat-resume-name" title={`${record.preview || record.title} — ${record.cwd}`}>
+            {record.agent === 'codex' && <span className="codicon codicon-openai" title="Codex" />}{' '}
             {record.preview || record.title}
           </span>
           <span className="chat-resume-date">{new Date(record.savedAt).toLocaleString()}</span>
@@ -128,7 +129,7 @@ export default function ChatPanel({
   root: string;
   onActivate: (id: string) => void;
   onCloseTab: (id: string) => Promise<void>;
-  create: (resume?: string) => Promise<void>;
+  create: (resume?: string, agent?: AgentKind) => Promise<void>;
   /** CLI (PTY) の Claude セッションを見せる (再開候補は SDK の記録なので出さない)。 */
   cli?: boolean;
   /** 中身を worktree の SessionContents 層に描かせるときの、層でのキー (SessionTabsPanel 参照)。 */
@@ -225,6 +226,16 @@ export default function ChatPanel({
             <span className="codicon codicon-add" />
           </button>
           {!cli && (
+            <button
+              className="icon-btn"
+              title={t('chat.newCodexSession')}
+              disabled={busy}
+              onClick={() => launch(group.id, () => create(undefined, 'codex'))}
+            >
+              <span className="codicon codicon-openai" />
+            </button>
+          )}
+          {!cli && (
             <HistoryMenu
               records={resumable}
               busy={busy}
@@ -242,6 +253,11 @@ export default function ChatPanel({
             <button className="claude" disabled={busy} onClick={() => launch(group.id, () => create())}>
               {t('chat.newSession')}
             </button>
+            {!cli && (
+              <button disabled={busy} onClick={() => launch(group.id, () => create(undefined, 'codex'))}>
+                {t('chat.newCodexSession')}
+              </button>
+            )}
           </div>
           {!cli && resumable.length > 0 && (
             <ResumeList

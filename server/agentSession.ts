@@ -3,6 +3,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
   query,
+  type CanUseTool,
+  type EffortLevel,
   type PermissionMode,
   type Query,
   type SDKMessage,
@@ -11,7 +13,9 @@ import {
   type PermissionUpdate,
 } from '@anthropic-ai/claude-agent-sdk';
 import type { WebSocket } from 'ws';
+import { AsyncQueue } from './asyncQueue.js';
 import { terminalEnv } from './childEnv.js';
+import { codexQuery } from './codexQuery.js';
 import { CONFIG_DIR, writeJsonAtomic } from './config.js';
 import { metrics } from './metrics/index.js';
 import { normalizePath, type AgentStatus, type SessionInfo } from './pty.js';
@@ -89,6 +93,8 @@ interface PendingPermission {
 const UI_MODES = new Set<PermissionMode>(['default', 'acceptEdits', 'plan', 'auto']);
 // 新しいセッションの既定モード (2026-11-16、ユーザーの判断)。実測: options で渡すと起動時点で効く
 const DEFAULT_MODE: PermissionMode = 'auto';
+/** モデルの一覧がまだ無くても受ける effort。Codex はモデルごとの一覧にこれ以外 (ultra 等) も載せる */
+const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 /** 再開用の記録を cwd ごとに何件残すか。タブを閉じても記録を残すので、上限が無いと溜まり続ける */
 const MAX_RECORDS_PER_CWD = 30;
 const PREVIEW_MAX = 80;
@@ -113,6 +119,8 @@ export interface AgentSessionRecord {
   title: string;
   savedAt: number;
   events: AgentChatEvent[];
+  /** 無ければ Claude (Codex 対応より前の記録も含む)。sdkSessionId がどちらの会話 ID かを決める */
+  agent?: 'codex';
 }
 
 function recordFile(deckId: string): string {
@@ -249,42 +257,12 @@ export function resultText(content: unknown): string {
   return '';
 }
 
-/** streaming input モードの入力キュー: push した user メッセージを SDK が消費する。 */
-class AsyncQueue<T> implements AsyncIterable<T> {
-  private buffer: T[] = [];
-  private waiters: ((r: IteratorResult<T>) => void)[] = [];
-  private closed = false;
-
-  push(item: T): void {
-    if (this.closed) return;
-    const waiter = this.waiters.shift();
-    if (waiter) waiter({ value: item, done: false });
-    else this.buffer.push(item);
-  }
-
-  close(): void {
-    this.closed = true;
-    for (const waiter of this.waiters.splice(0)) {
-      waiter({ value: undefined as never, done: true });
-    }
-  }
-
-  [Symbol.asyncIterator](): AsyncIterator<T> {
-    return {
-      next: (): Promise<IteratorResult<T>> => {
-        const item = this.buffer.shift();
-        if (item !== undefined) return Promise.resolve({ value: item, done: false });
-        if (this.closed) return Promise.resolve({ value: undefined as never, done: true });
-        return new Promise((resolve) => this.waiters.push(resolve));
-      },
-    };
-  }
-}
-
 interface AgentSession {
   id: string;
   cwd: string;
   title: string;
+  /** 相手が Codex か。無ければ Claude */
+  agent?: 'codex';
   status: AgentStatus;
   createdAt: number;
   lastOutputAt: number;
@@ -308,6 +286,8 @@ interface AgentSession {
     modelChoice: string | null;
     /** 会話を圧縮している最中か (system/status の 'compacting')。待機中の圧縮でも立つ */
     compacting: boolean;
+    /** Codex に無い操作 (Thinking の切替・リモートコントロール) をクライアントが隠すため */
+    agent?: 'codex';
   };
   /** コンテキスト使用量 (assistant メッセージの usage から実測) */
   stats: { contextTokens: number | null; contextWindow: number | null };
@@ -374,14 +354,17 @@ export class AgentSessionManager {
   /**
    * resume: 続きとして始める会話。deckId があれば mori が保存した記録からの再開で、
    * 無ければ Claude Code 側の会話 (CLI や VS Code 拡張で始めたものを含む) からの再開。
+   * agent: 新しく始めるときの相手。再開では記録が決める。
    */
   create(
     cwd: string,
-    resume?: Pick<AgentSessionRecord, 'sdkSessionId' | 'title' | 'events'> & { deckId?: string },
+    resume?: Pick<AgentSessionRecord, 'sdkSessionId' | 'title' | 'events' | 'agent'> & { deckId?: string },
+    agent: 'codex' | undefined = resume?.agent,
   ): SessionInfo {
     const id = randomUUID().slice(0, 8);
     const input = new AsyncQueue<SDKUserMessage>();
-    const q = query({
+    const canUseTool: CanUseTool = (toolName, toolInput, options) => this.requestPermission(id, toolName, toolInput, options);
+    const q = agent === 'codex' ? codexQuery({ prompt: input, cwd: path.resolve(cwd), mode: DEFAULT_MODE, resume: resume?.sdkSessionId, canUseTool }) : query({
       prompt: input,
       options: {
         cwd: path.resolve(cwd),
@@ -396,14 +379,15 @@ export class AgentSessionManager {
         // VS Code 拡張と同じ。リモートコントロールで届いた指示を user メッセージとして受け取るため
         // 実測 (2026-11-11): 既定では思考ブロックの中身が空で届く。要約を指定すると入る
         extraArgs: { 'replay-user-messages': null, 'thinking-display': 'summarized' },
-        canUseTool: (toolName, toolInput, options) => this.requestPermission(id, toolName, toolInput, options),
+        canUseTool,
       },
     });
     const session: AgentSession = {
       id,
       cwd: path.resolve(cwd),
       // ブランディング規約により「Claude Code」は名乗らない (SDK ベースの独自 UI のため)
-      title: resume?.title ?? 'Claude Agent',
+      title: resume?.title ?? (agent === 'codex' ? 'Codex' : 'Claude Agent'),
+      ...(agent ? { agent } : {}),
       status: 'idle',
       createdAt: Date.now(),
       lastOutputAt: Date.now(),
@@ -414,7 +398,7 @@ export class AgentSessionManager {
       sentUuids: new Set(),
       reporter: new TurnReporter(this.timeline),
       // permissionMode は頼んだ値を先に出す (system/init は最初のターンまで来ない)。違っていれば init / status が正す
-      meta: { model: null, permissionMode: DEFAULT_MODE, effort: null, thinking: true, remoteUrl: null, modelChoice: null, compacting: false },
+      meta: { model: null, permissionMode: DEFAULT_MODE, effort: null, thinking: true, remoteUrl: null, modelChoice: null, compacting: false, ...(agent ? { agent } : {}) },
       stats: { contextTokens: null, contextWindow: null },
       subagents: new Map(),
       commands: [],
@@ -452,7 +436,7 @@ export class AgentSessionManager {
     // モデルと effort も最初のターンを待たずに出す
     void this.refreshApplied(session, true);
     // リモートコントロールは最初から有効 (2026-11-16、ユーザーの判断)。使えない環境では黙って諦める
-    this.setRemote(session, true, true);
+    if (!agent) this.setRemote(session, true, true);
     broadcastEvent({ type: 'session', session: this.toInfo(session) });
     return this.toInfo(session);
   }
@@ -513,13 +497,13 @@ export class AgentSessionManager {
         this.setModel(session, msg.model);
       } else if (
         msg.type === 'setEffort' &&
-        (msg.effort === 'low' || msg.effort === 'medium' || msg.effort === 'high' ||
-          msg.effort === 'xhigh' || msg.effort === 'max')
+        typeof msg.effort === 'string' &&
+        (EFFORTS.has(msg.effort) || session.models.some((m) => m.supportedEffortLevels?.includes(msg.effort as string)))
       ) {
         this.setEffort(session, msg.effort);
-      } else if (msg.type === 'setThinking' && typeof msg.enabled === 'boolean') {
+      } else if (msg.type === 'setThinking' && typeof msg.enabled === 'boolean' && !session.agent) {
         this.setThinking(session, msg.enabled);
-      } else if (msg.type === 'setRemote' && typeof msg.enabled === 'boolean') {
+      } else if (msg.type === 'setRemote' && typeof msg.enabled === 'boolean' && !session.agent) {
         this.setRemote(session, msg.enabled);
       } else if (msg.type === 'interrupt') {
         session.q.interrupt().catch(() => {
@@ -595,7 +579,7 @@ export class AgentSessionManager {
   }
 
   /** 再開できる保存済みセッション (稼働中のものは除く)。 */
-  resumable(cwd?: string): { deckId: string; title: string; cwd: string; savedAt: number; preview: string }[] {
+  resumable(cwd?: string): { deckId: string; title: string; cwd: string; savedAt: number; preview: string; agent?: 'codex' }[] {
     return this.savedRecords(cwd)
       .map((record) => ({
         deckId: record.deckId,
@@ -603,6 +587,7 @@ export class AgentSessionManager {
         cwd: record.cwd,
         savedAt: record.savedAt,
         preview: recordPreview(record.events),
+        ...(record.agent ? { agent: record.agent } : {}),
       }))
       .sort((a, b) => b.savedAt - a.savedAt);
   }
@@ -698,6 +683,7 @@ export class AgentSessionManager {
         title: session.title,
         savedAt: Date.now(),
         events: session.events,
+        ...(session.agent ? { agent: session.agent } : {}),
       };
       writeJsonAtomic(recordFile(session.id), record);
     } catch (err) {
@@ -761,9 +747,9 @@ export class AgentSessionManager {
   }
 
   /** effort レベルを実行中に切り替える (/effort 相当)。 */
-  private setEffort(session: AgentSession, effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max'): void {
+  private setEffort(session: AgentSession, effort: string): void {
     session.q
-      .applyFlagSettings({ effortLevel: effort })
+      .applyFlagSettings({ effortLevel: effort as EffortLevel })
       .then(() => {
         session.meta = { ...session.meta, effort };
         this.broadcast(session, { type: 'meta', meta: session.meta });
@@ -934,7 +920,7 @@ export class AgentSessionManager {
     sessionId: string,
     tool: string,
     input: Record<string, unknown>,
-    options: { suggestions?: PermissionUpdate[]; title?: string; description?: string },
+    options: { suggestions?: PermissionUpdate[]; title?: string; description?: string; signal?: AbortSignal },
   ): Promise<PermissionResult> {
     const session = this.sessions.get(sessionId);
     if (!session) return Promise.resolve({ behavior: 'deny', message: 'セッションが終了しています' });
@@ -952,6 +938,13 @@ export class AgentSessionManager {
       session.pending.set(requestId, pending);
       this.setStatus(session, 'waiting');
       this.broadcast(session, { type: 'permission_request', ...this.requestPayload(pending) });
+      // 停止などで要求そのものが取り消されたら、答えても届かないカードを残さない
+      options.signal?.addEventListener('abort', () => {
+        if (!session.pending.delete(requestId)) return;
+        resolve({ behavior: 'deny', message: '要求が取り消されました' });
+        if (session.pending.size === 0 && session.status === 'waiting') this.setStatus(session, 'busy');
+        this.broadcast(session, { type: 'requests', requests: [...session.pending.values()].map((p) => this.requestPayload(p)) });
+      }, { once: true });
     });
   }
 
@@ -1101,6 +1094,8 @@ export class AgentSessionManager {
           this.broadcast(session, { type: 'meta', meta: session.meta });
           // コマンド一覧は init の名前配列より説明付きの supportedCommands() を使う
           void this.loadCommands(session);
+          // 起動時に取れていなければ取り直す (Codex は未ログインだと、ログインするまで一覧が無い)
+          if (session.models.length === 0) void this.loadModels(session);
           // ターンの合間に外 (リモート等) で変えられた model / effort を拾う
           void this.refreshApplied(session);
         } else if (msg.subtype === 'status') {
