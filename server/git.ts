@@ -3,6 +3,7 @@ import path from 'node:path';
 import { childEnv } from './childEnv.js';
 import { decodeBuffer, decodeWithEncoding } from './encoding.js';
 import { MAX_FILE_SIZE } from './files.js';
+import { gitRead } from './gitRead.js';
 import { gitRunner, type GitExecResult } from './gitRunner.js';
 import { metrics } from './metrics/index.js';
 import { gitSubcommand } from './metrics/names.js';
@@ -266,6 +267,8 @@ export interface StatusFile {
 
 /** ブランチの集計とファイル一覧を git 1 本で取る (この端末では git の起動 1 回が数百 ms かかる)。 */
 export async function getStatus(dir: string): Promise<{ branch: BranchStatus; files: StatusFile[] }> {
+  const read = await gitRead('status', dir);
+  if (read) return read;
   // untracked-files=all: untracked ディレクトリーの中身も 1 ファイルずつ出す (UI の一覧と件数を揃える)
   // --no-optional-locks: 読み取り専用の呼び出しなので index を書き戻させない。
   // 付けないと、ポーリングが全 worktree で index.lock を取りに行き、ユーザーや
@@ -1044,6 +1047,8 @@ export function parseRemotesOutput(out: string): RemoteInfo[] {
  * 他の remote 系関数と同様 NETWORK_TIMEOUT は付与しない。
  */
 export async function listRemotes(dir: string): Promise<RemoteInfo[]> {
+  const read = await gitRead('remotes', dir);
+  if (read) return read;
   const out = await runGit(dir, ['remote', '-v']);
   return parseRemotesOutput(out);
 }
@@ -1204,6 +1209,8 @@ export interface TagInfo {
 }
 
 export async function listTags(dir: string): Promise<TagInfo[]> {
+  const read = await gitRead('tags', dir);
+  if (read) return read;
   const format = ['%(refname:short)', '%(objectname:short)'].join(US);
   const out = await runGit(dir, ['tag', '--sort=-creatordate', `--format=${format}`]);
   return out

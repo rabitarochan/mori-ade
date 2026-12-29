@@ -30,6 +30,8 @@ export const METRIC_NAMES = [
   'git',
   'git.wait', // 同時数の枠が空くのを待った時間 (対話操作)
   'git.wait.bg', // 同 (背景 = /api/repos の更新)
+  'git.read.hit', // 補助プロセスで読めた回数
+  'git.read.fallback', // 補助プロセスが答えられず git コマンドで読んだ回数
   // ---- server: PTY
   'pty.chunk',
   'pty.chunk.chars',

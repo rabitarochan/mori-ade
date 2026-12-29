@@ -53,6 +53,10 @@ fs.writeFileSync(
   JSON.stringify({ repos: real.repos, groups: real.groups ?? [] }, null, 2),
 );
 
+// 隔離ホームでも実際の git 設定 (autocrlf 等) で status を取る。無いと全ファイルが変更に見える。
+// GIT_CONFIG_GLOBAL で渡すと、環境変数の上書きと見なされて補助プロセス (server/gitRead.ts) が使われない
+fs.writeFileSync(path.join(home, '.gitconfig'), `[include]\n\tpath = ${JSON.stringify(path.join(realHome, '.gitconfig').replaceAll('\\', '/'))}\n`);
+
 // ---- 変更検知を試す一時リポジトリー (main + linked worktree)
 const probe = path.join(iso, 'probe');
 const probeLinked = path.join(iso, 'probe=side');
@@ -80,8 +84,6 @@ const server = spawn(process.execPath, launch, {
     NODE_ENV: 'production',
     MORI_METRICS: 'dev',
     MORI_REPOS_TRACE: '1',
-    // 隔離ホームでも実際の git 設定 (autocrlf 等) で status を取る。無いと全ファイルが変更に見える
-    GIT_CONFIG_GLOBAL: path.join(realHome, '.gitconfig'),
   },
   stdio: ['ignore', 'pipe', 'pipe'],
   windowsHide: true,
