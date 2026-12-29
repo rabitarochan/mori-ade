@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { getStatus, listRemotes, listTags } from './git.js';
-import { gitRead, helperEnv } from './gitRead.js';
+import { getStatus, listBranches, listRemotes, listTags, listWorktrees, stashList } from './git.js';
+import { gitRead, helperEnv, sameConfig } from './gitRead.js';
 
 let root: string;
 let repo: string;
@@ -36,9 +36,9 @@ async function sameStatus() {
 /** 答えたあと、補助プロセスがファイルを手放すまで待つ。 */
 const released = () => new Promise((resolve) => setTimeout(resolve, 300));
 
-describe.runIf(process.platform === 'win32')('gitRead: git コマンドと同じ答えを返す', { timeout: 60_000 }, () => {
+describe('gitRead: git コマンドと同じ答えを返す', { timeout: 60_000 }, () => {
   beforeAll(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'mori-gitread-'));
+    root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mori-gitread-')));
   });
   afterAll(() => {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -178,6 +178,84 @@ describe.runIf(process.platform === 'win32')('gitRead: git コマンドと同じ
     await sameStatus();
   });
 
+  it.runIf(process.platform !== 'win32')('実行権限の変更・シンボリックリンク・大文字小文字だけ違う名前', async () => {
+    setup('posix');
+    fs.symlinkSync('a.txt', path.join(repo, 'link'));
+    commit('link');
+    fs.chmodSync(path.join(repo, 'a.txt'), 0o755);
+    fs.rmSync(path.join(repo, 'link'));
+    write('link', 'file\n');
+    fs.symlinkSync('b.txt', path.join(repo, 'untracked-link'));
+    write('B.TXT', 'x\n');
+    await sameStatus();
+  });
+
+  it('作業ツリーの一覧: ロック・detached・フォルダーが消えたもの、どの作業ツリーから読んでも同じ', async () => {
+    setup('worktrees');
+    git('worktree', 'add', '-q', '-b', 'feat/b', '../wt-B 日本語');
+    git('worktree', 'add', '-q', '--detach', '../wt-a');
+    git('worktree', 'add', '-q', '-b', 'gone', '../wt-gone');
+    git('worktree', 'lock', '../wt-a');
+    git('pack-refs', '--all');
+    fs.rmSync(path.join(root, 'wt-gone'), { recursive: true });
+    for (const dir of [repo, path.join(root, 'wt-a')]) {
+      const list = await gitRead('worktrees', dir);
+      expect(list).toEqual(await withCli(() => listWorktrees(dir)));
+      expect(list).toHaveLength(4);
+      expect(await gitRead('branches', dir)).toEqual(await withCli(() => listBranches(dir)));
+    }
+    git('switch', '-q', '--orphan', 'empty');
+    expect(await gitRead('worktrees', repo)).toBeNull();
+  });
+
+  it('ブランチの一覧: 上流との差・push 先・消えた上流・名前の重なり', async () => {
+    setup('branches');
+    const remote = path.join(root, 'branches-remote.git');
+    git('init', '-q', '--bare', '-b', 'main', remote);
+    git('remote', 'add', 'origin', remote);
+    git('push', '-q', '-u', 'origin', 'main');
+    git('remote', 'set-head', 'origin', 'main');
+    git('branch', '-q', '--track', 'local-upstream', 'main');
+    git('branch', '-q', '--track', 'other-name', 'origin/main');
+    git('switch', '-q', '-c', 'gone');
+    git('push', '-q', '-u', 'origin', 'gone');
+    git('update-ref', '-d', 'refs/remotes/origin/gone');
+    git('config', 'branch.no-merge.remote', 'origin');
+    git('branch', 'no-merge');
+    git('switch', '-q', 'main');
+    write('a.txt', 'ahead\n');
+    commit('ahead');
+    const same = async () => {
+      const read = await gitRead('branches', repo);
+      expect(read).not.toBeNull();
+      expect(read).toEqual(await withCli(() => listBranches(repo)));
+      return read!;
+    };
+    const list = await same();
+    expect(list.find((b) => b.name === 'main')).toMatchObject({ current: true, ahead: 1, behind: 0, pushRef: 'refs/remotes/origin/main' });
+    expect(list.find((b) => b.name === 'gone')).toMatchObject({ upstreamGone: true, ahead: null });
+    git('switch', '-q', '--detach');
+    await same();
+
+    git('tag', 'main');
+    expect(await gitRead('branches', repo)).toBeNull();
+    git('tag', '-d', 'main');
+    git('config', 'push.default', 'current');
+    expect(await gitRead('branches', repo)).toBeNull();
+  });
+
+  it('スタッシュの一覧', async () => {
+    setup('stash');
+    expect(await gitRead('stashes', repo)).toEqual([]);
+    for (const args of [[], ['-m', '日本語 の説明']]) {
+      write('a.txt', `${args.length}\n`);
+      git('stash', 'push', '-q', ...args);
+    }
+    const list = await gitRead('stashes', repo);
+    expect(list).toEqual(await withCli(() => stashList(repo)));
+    expect(list).toHaveLength(2);
+  });
+
   it('読んだ直後でも gc とリポジトリーの削除を妨げない', async () => {
     setup('locks');
     git('tag', 'v1');
@@ -196,7 +274,16 @@ describe.runIf(process.platform === 'win32')('gitRead: git コマンドと同じ
   });
 });
 
-describe('helperEnv', () => {
+describe('sameConfig', () => {
+  it('読み取りに関わる設定だけを、順序によらず比べる', () => {
+    const git: [string, string][] = [['core.autocrlf', 'true'], ['core.autocrlf', 'input'], ['credential.helper', 'osxkeychain']];
+    expect(sameConfig(git, [['core.autocrlf', 'input'], ['core.autocrlf', 'true'], ['user.name', 'x']])).toBe(true);
+    expect(sameConfig(git, [['core.autocrlf', 'input']])).toBe(false);
+    expect(sameConfig([['includeif.hasconfig:remote.*.url:x.path', 'y']], [])).toBe(false);
+  });
+});
+
+describe.runIf(process.platform === 'win32')('helperEnv', () => {
   it('git 本体を PATH の先頭に置き、ホームを git が使う 1 つに揃える', () => {
     const env = helperEnv({ Path: 'C:\\shims', HOME: 'C:\\h', HOMEDRIVE: 'C:', HOMEPATH: '\\other', USERPROFILE: 'C:\\u', X: '1' }, 'C:\\Git');
     expect(env).toEqual({ PATH: `${path.join('C:\\Git', 'cmd')};C:\\shims`, HOME: 'C:\\h', USERPROFILE: 'C:\\h', HOMEDRIVE: 'C:', HOMEPATH: '\\h', X: '1' });

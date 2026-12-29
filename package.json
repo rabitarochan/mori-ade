@@ -38,7 +38,7 @@
     "@xterm/headless": "^6.0.0",
     "editorconfig": "^3.0.2",
     "electron-updater": "^6.8.11",
-    "es-git": "0.8.0",
+    "es-git": "0.7.0",
     "express": "^5.2.1",
     "iconv-lite": "^0.7.3",
     "jschardet": "^3.1.4",

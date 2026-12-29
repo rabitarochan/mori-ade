@@ -215,6 +215,8 @@ export interface WorktreeInfo {
 }
 
 export async function listWorktrees(repoPath: string): Promise<WorktreeInfo[]> {
+  const read = await gitRead('worktrees', repoPath);
+  if (read) return read;
   const out = await runGit(repoPath, ['worktree', 'list', '--porcelain']);
   const worktrees: WorktreeInfo[] = [];
   let current: Partial<WorktreeInfo> | null = null;
@@ -748,10 +750,12 @@ export function parseBranchLines(out: string): BranchInfo[] {
  * 実測済み。
  */
 export async function listBranches(repoPath: string): Promise<BranchInfo[]> {
+  const read = await gitRead('branches', repoPath);
+  if (read) return read;
   const format = [
     '%(refname)',
     '%(refname:short)',
-    '%(objectname:short)',
+    '%(objectname)',
     '%(HEAD)',
     '%(worktreepath)',
     '%(symref)',
@@ -1160,6 +1164,8 @@ export interface StashEntry {
 }
 
 export async function stashList(dir: string): Promise<StashEntry[]> {
+  const read = await gitRead('stashes', dir);
+  if (read) return read;
   const out = await runGit(dir, ['stash', 'list', `--format=%gd${US}%s`]);
   return out
     .split('\n')
@@ -1211,7 +1217,7 @@ export interface TagInfo {
 export async function listTags(dir: string): Promise<TagInfo[]> {
   const read = await gitRead('tags', dir);
   if (read) return read;
-  const format = ['%(refname:short)', '%(objectname:short)'].join(US);
+  const format = ['%(refname:short)', '%(objectname)'].join(US);
   const out = await runGit(dir, ['tag', '--sort=-creatordate', `--format=${format}`]);
   return out
     .split('\n')

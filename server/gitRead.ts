@@ -11,7 +11,8 @@ import { metrics } from './metrics/index.js';
  * 繰り返し走る Git の読み取りを、git を起動せずに常駐の補助プロセス (gitReadHelper.ts) で行う。
  *
  * なぜ必要か (2026-12-30 実測、Windows): `where.exe` でも起動に中央値 63ms、15〜20% の起動では
- * さらに約 850ms かかる。libgit2 なら同じ PC で `status` が 8ms で終わる。
+ * さらに約 850ms かかる。libgit2 なら同じ PC で `status` が 8ms で終わる。Linux と macOS でも同じ
+ * 経路を使うが、git の起動が 3ms ほどで済む Linux では、大きいリポジトリーで git コマンドより遅いこともある (実測)。
  * サーバー本体や worker thread で読まないのは、es-git の `statuses()` が同期で、ネイティブ側が
  * 異常終了するとターミナルごと落ちるため。
  *
@@ -27,8 +28,35 @@ const OVERRIDES = /^GIT_(CONFIG|DIR$|WORK_TREE$|INDEX_FILE$|COMMON_DIR$|OBJECT_D
 const hits = metrics.counter('git.read.hit');
 const fallbacks = metrics.counter('git.read.fallback');
 
+/** 読み取りの結果を左右する設定 */
+const RELEVANT = /^(core|branch|remote|url|push|status|diff)\./;
+
 /**
- * 補助プロセスの環境変数。libgit2 が git と同じ設定ファイルを読むようにする。
+ * git が (リポジトリーの外で) 読む設定。libgit2 が読んだものと違えば補助プロセスを使わない。
+ * システム設定の場所は git の配布元ごとに違い (Homebrew・Xcode・Scoop など)、libgit2 が別の
+ * ファイルを見ていても、そのままでは気付けない。
+ * shortcut: システム全体の gitattributes の場所は比べない。食い違いが報告されたら `git var GIT_ATTR_SYSTEM` で比べる
+ */
+async function gitConfig(): Promise<[string, string][]> {
+  const result = await gitRunner.exec({
+    cwd: path.parse(process.cwd()).root, args: ['config', '--list', '-z'], env: childEnv(), timeoutMs: 30_000, maxBytes: 4 * 1024 * 1024,
+  });
+  if (result.code !== 0) throw new Error('git config --list failed');
+  return result.stdout.toString('utf8').split('\0').filter(Boolean).map((entry) => {
+    const i = entry.indexOf('\n');
+    return i < 0 ? [entry, ''] : [entry.slice(0, i), entry.slice(i + 1)];
+  });
+}
+
+export function sameConfig(git: [string, string][], libgit2: [string, string][]): boolean {
+  // libgit2 はこの条件付き include を知らない
+  if (git.some(([name]) => name.startsWith('includeif.hasconfig:'))) return false;
+  const relevant = (entries: [string, string][]) => JSON.stringify(entries.filter(([name]) => RELEVANT.test(name)).map((e) => e.join('\n')).sort());
+  return relevant(git) === relevant(libgit2);
+}
+
+/**
+ * Windows での補助プロセスの環境変数。libgit2 が git と同じ設定ファイルを読むようにする。
  * - システム設定は PATH 上の git.exe の隣から探すので、Scoop などの中継ではなく本体を先頭に置く。
  *   見つからないと autocrlf が効かず、変更していないファイルまで変更ありになる (実測)
  * - 利用者の設定は HOME・HOMEDRIVE+HOMEPATH・USERPROFILE を全部見るので、git が使う 1 つに揃える
@@ -70,15 +98,14 @@ const pending = new Map<number, (value: GitReadResults[GitReadOp] | null) => voi
 
 async function startHelper(): Promise<ChildProcess | null> {
   const env = childEnv();
-  // libgit2 は読むが、今の Git for Windows は読まない場所
-  const programData = path.join(envGet(env, 'PROGRAMDATA') ?? 'C:\\ProgramData', 'Git', 'config');
-  if (Object.keys(env).some((key) => OVERRIDES.test(key)) || fs.existsSync(programData)) return null;
-  const root = await findGitRoot();
-  if (root === null) return null;
+  if (Object.keys(env).some((key) => OVERRIDES.test(key))) return null;
+  const windows = process.platform === 'win32';
+  const [root, config] = await Promise.all([windows ? findGitRoot() : null, gitConfig()]);
+  if (windows && root === null) return null;
 
   const file = fileURLToPath(new URL(`./gitReadHelper${path.extname(import.meta.url)}`, import.meta.url));
   const child = fork(file, [], {
-    env: selfNodeEnv(helperEnv(env, root), process.execPath),
+    env: selfNodeEnv(root === null ? env : helperEnv(env, root), process.execPath),
     execArgv: ['--expose-gc'],
     serialization: 'advanced',
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
@@ -98,9 +125,8 @@ async function startHelper(): Promise<ChildProcess | null> {
     child.on('exit', gone);
     child.on('message', (reply: GitReadReply) => {
       if ('ready' in reply) {
-        const systemConfig = path.join(root, 'etc', 'gitconfig');
-        const same = reply.systemConfig !== null && path.resolve(reply.systemConfig).toLowerCase() === systemConfig.toLowerCase();
-        if (fs.existsSync(systemConfig) && !same) {
+        if (!sameConfig(config, reply.config)) {
+          console.warn('[mori] libgit2 が git と同じ設定を読めないため、git コマンドだけを使います');
           crashes = MAX_CRASHES; // 何度起動しても同じなので、もう試さない
           gone();
           return;
@@ -118,8 +144,7 @@ async function startHelper(): Promise<ChildProcess | null> {
 
 /** 補助プロセスで読む。読めない・git と同じ答えになる保証がないときは null。 */
 export async function gitRead<Op extends GitReadOp>(op: Op, dir: string): Promise<GitReadResults[Op] | null> {
-  // 起動の遅さも設定ファイルの探し方も、Windows でしか測っていない
-  if (process.platform !== 'win32' || process.env.MORI_GIT_READ === 'cli' || crashes >= MAX_CRASHES) return null;
+  if (process.env.MORI_GIT_READ === 'cli' || crashes >= MAX_CRASHES) return null;
   helper ??= startHelper().catch(() => {
     crashes += 1;
     helper = null;
