@@ -1,55 +1,49 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useState, type KeyboardEvent } from 'react';
 import { Popover } from 'radix-ui';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
+import type { BranchOption } from '../branchSource';
 import { useT } from '../i18n';
-import type { BranchInfo } from '../types';
 
-/** 絞り込みのできるブランチ選択。長い名前は、ボタンでは省略し、一覧では折り返して全部見せる。 */
+/** 絞り込みのできるブランチ選択。グループのあいだに区切り線を引く。長い名前は、ボタンでは省略し、一覧では折り返して全部見せる。 */
 export default function BranchSelect({
   id,
-  branches,
+  groups,
   value,
   onChange,
   placeholder,
-  disableInUse = false,
 }: {
   id: string;
-  branches: BranchInfo[];
+  groups: BranchOption[][];
   value: string;
-  onChange: (name: string) => void;
+  onChange: (value: string) => void;
   placeholder?: string;
-  /** 他の worktree で使用中のブランチを選べなくする */
-  disableInUse?: boolean;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
-  const listRef = useRef<HTMLDivElement>(null);
 
-  const items = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return branches.filter((b) => b.name.toLowerCase().includes(q));
-  }, [branches, query]);
+  const options = groups.flatMap((group, i) => group.map((option) => ({ ...option, group: i })));
+  const q = query.trim().toLowerCase();
+  const items = options.filter((o) => o.label.toLowerCase().includes(q));
+  const label = options.find((o) => o.value === value)?.label ?? value;
 
   useEffect(() => {
-    if (open) listRef.current?.children[active]?.scrollIntoView({ block: 'nearest' });
-  }, [open, active, items]);
-
-  const unavailable = (b: BranchInfo) => disableInUse && !!b.worktreePath;
+    if (open) document.getElementById(`${id}-${active}`)?.scrollIntoView({ block: 'nearest' });
+  }, [open, active, query, id]);
 
   const changeOpen = (next: boolean) => {
     setOpen(next);
     if (!next) return;
     setQuery('');
-    setActive(Math.max(0, branches.findIndex((b) => b.name === value)));
+    setActive(Math.max(0, options.findIndex((o) => o.value === value)));
   };
 
-  const pick = (b: BranchInfo | undefined) => {
-    if (!b || unavailable(b)) return;
-    onChange(b.name);
+  const pick = (o: BranchOption | undefined) => {
+    if (!o || o.disabled) return;
+    onChange(o.value);
     setOpen(false);
   };
 
@@ -69,8 +63,8 @@ export default function BranchSelect({
   return (
     <Popover.Root open={open} onOpenChange={changeOpen}>
       <Popover.Trigger asChild>
-        <Button id={id} variant="outline" className="w-full min-w-0 justify-between px-3 font-normal" title={value}>
-          <span className="truncate">{value || placeholder}</span>
+        <Button id={id} variant="outline" className="w-full min-w-0 justify-between px-3 font-normal" title={label}>
+          <span className="truncate">{label || placeholder}</span>
           <span className="codicon codicon-chevron-down shrink-0" />
         </Button>
       </Popover.Trigger>
@@ -95,26 +89,27 @@ export default function BranchSelect({
           }}
           onKeyDown={onKeyDown}
         />
-        <div id={`${id}-list`} ref={listRef} role="listbox" className="mt-1 max-h-60 overflow-y-auto">
-          {items.map((b, i) => (
-            <div
-              key={`${b.remote}:${b.name}`}
-              id={`${id}-${i}`}
-              role="option"
-              aria-selected={b.name === value}
-              aria-disabled={unavailable(b)}
-              className={cn(
-                'cursor-default rounded-sm px-2 py-1.5 text-sm wrap-anywhere',
-                i === active && 'bg-accent text-accent-foreground',
-                b.name === value && 'font-semibold',
-                unavailable(b) && 'opacity-50',
-              )}
-              onClick={() => pick(b)}
-              onMouseMove={() => setActive(i)}
-            >
-              {b.name}
-              {unavailable(b) && t('addWorktree.inUseSuffix')}
-            </div>
+        <div id={`${id}-list`} role="listbox" className="mt-1 max-h-60 overflow-y-auto">
+          {items.map((o, i) => (
+            <Fragment key={`${o.group}:${o.value}`}>
+              {i > 0 && o.group !== items[i - 1].group && <div role="separator" className="bg-border my-1 h-px" />}
+              <div
+                id={`${id}-${i}`}
+                role="option"
+                aria-selected={o.value === value}
+                aria-disabled={o.disabled}
+                className={cn(
+                  'cursor-default rounded-sm px-2 py-1.5 text-sm wrap-anywhere',
+                  i === active && 'bg-accent text-accent-foreground',
+                  o.value === value && 'font-semibold',
+                  o.disabled && 'opacity-50',
+                )}
+                onClick={() => pick(o)}
+                onMouseMove={() => setActive(i)}
+              >
+                {o.label}
+              </div>
+            </Fragment>
           ))}
         </div>
         {items.length === 0 && (

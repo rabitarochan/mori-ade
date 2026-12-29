@@ -669,40 +669,35 @@ app.get('/api/repos/:id/branches', asyncHandler(async (req, res) => {
 // ---- settings --------------------------------------------------------------
 
 app.get('/api/settings', (_req, res) => {
-  // homeDir は読み取り専用の追加情報 (PUT の対象外)。どの worktree にも属さない
-  // 一時ターミナルの cwd をクライアントが知るために要る。
-  res.json({ worktreeLayout: config.getWorktreeLayout(), homeDir });
-});
-
-// 400 を返す必要があるため asyncHandler(常に 500) ではなく自前ラップにする(pj-git-route 定石)。
-app.put('/api/settings', (req, res) => {
-  const result = config.setWorktreeLayout((req.body ?? {}).worktreeLayout);
-  if (!result.ok) {
-    res.status(400).json({ error: result.error });
-    return;
-  }
-  res.json({ worktreeLayout: result.layout });
+  // どの worktree にも属さない一時ターミナルの cwd を、クライアントが知るために要る。
+  res.json({ homeDir });
 });
 
 // ---- worktrees -------------------------------------------------------------
 
 app.post('/api/repos/:id/worktrees', asyncHandler(async (req, res) => {
   const repo = requireRepo(req);
-  const { branch, newBranch, base } = req.body as {
-    branch?: string;
-    newBranch?: string;
-    base?: string;
-  };
+  const params: { branch?: string; newBranch?: string; base?: string } = {};
+  for (const key of ['branch', 'newBranch', 'base'] as const) {
+    if (req.body[key] === undefined) continue;
+    const checked = checkBranchRefParam(req.body[key], key);
+    if (!checked.ok) {
+      res.status(400).json({ error: checked.error });
+      return;
+    }
+    params[key] = checked.value;
+  }
+  const { branch, newBranch, base } = params;
+  const track = typeof req.body.track === 'boolean' ? req.body.track : undefined;
   let worktreePath = String(req.body.path ?? '');
   if (!worktreePath) {
     worktreePath = config.worktreeDefaultPath(
       repo.path,
       repo.name,
       newBranch || branch || 'detached',
-      config.getWorktreeLayout(),
     );
   }
-  await git.addWorktree(repo.path, worktreePath, { branch, newBranch, base });
+  await git.addWorktree(repo.path, worktreePath, { branch, newBranch, base, track });
   res.json({ ok: true, path: worktreePath });
 }));
 
@@ -1234,19 +1229,22 @@ app.post('/api/git/push', asyncHandler(async (req, res) => {
 }));
 
 app.post('/api/git/switch', asyncHandler(async (req, res) => {
-  // track: リモート追跡ブランチ (例: origin/feature/x) から同名ローカルを作成して切り替え。
-  // create (-c) とは異なる git switch フラグ (--track) を使うため分岐する。
-  if (req.body.track === true) {
-    await git.switchBranchTracking(bodyDir(req), String(req.body.branch));
-  } else {
-    // base: 履歴のコミットからブランチを作るときの、作成元のハッシュ
-    const { base } = req.body;
-    if (base !== undefined && (typeof base !== 'string' || !/^[0-9a-f]{4,40}$/i.test(base))) {
-      res.status(400).json({ error: `不正なコミットハッシュです: ${JSON.stringify(base)}` });
-      return;
-    }
-    await git.switchBranch(bodyDir(req), String(req.body.branch), req.body.create === true, base);
+  const { create, base, track } = req.body;
+  const branch = checkBranchRefParam(req.body.branch, 'branch');
+  // base: 新しいブランチの作成元。ブランチ名かコミットハッシュ (どちらも同じ検証で足りる)
+  const from = base === undefined ? undefined : checkBranchRefParam(base, 'base');
+  if (!branch.ok) {
+    res.status(400).json({ error: branch.error });
+    return;
   }
+  if (from && !from.ok) {
+    res.status(400).json({ error: from.error });
+    return;
+  }
+  await git.switchBranch(bodyDir(req), branch.value, create === true, {
+    base: from?.value,
+    track: typeof track === 'boolean' ? track : undefined,
+  });
   res.json({ ok: true });
 }));
 

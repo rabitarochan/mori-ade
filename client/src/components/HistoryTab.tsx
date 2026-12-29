@@ -123,8 +123,7 @@ export default function HistoryTab({
   dirty,
   untracked,
   onAct,
-  onCreateBranch,
-  onCreateWorktree,
+  branchMenuItems,
 }: {
   dir: string;
   /** 進行中の merge/rebase 等。非 null の間は reset メニューを disabled にする(リスク R7)。 */
@@ -142,9 +141,8 @@ export default function HistoryTab({
   /** GitTab.act() をそのまま受け取る — busy/message 表示と reset 後の 3 点セット
    * (load + refreshDeck + reloadKey++、成功/失敗いずれも)を GitTab 側に一本化するため。 */
   onAct: (fn: () => Promise<unknown>, successMsg?: string) => void;
-  onCreateBranch: (entry: LogEntry) => void;
-  /** worktree を足せないリポジトリー (git ルートのサブフォルダーを登録したもの) では undefined */
-  onCreateWorktree?: (entry: LogEntry) => void;
+  /** メニューの先頭に置く、切り替え / ブランチを作成 / ワークツリーを作成 (ブランチ一覧と共通) */
+  branchMenuItems: (entry: LogEntry) => ContextMenuItem[];
 }) {
   const t = useT();
   const [log, setLog] = useState<LogEntry[] | null>(null);
@@ -342,19 +340,7 @@ export default function HistoryTab({
   };
 
   const commitMenuItems = (entry: LogEntry): ContextMenuItem[] => [
-    {
-      label: t('history.createBranchMenuLabel'),
-      icon: 'git-branch',
-      disabled: busy || !!operation,
-      onClick: () => onCreateBranch(entry),
-    },
-    {
-      label: t('history.createWorktreeMenuLabel'),
-      icon: 'add',
-      // この作業ツリーには触らないので、operation の進行中でも作れる
-      disabled: busy || !onCreateWorktree,
-      onClick: () => onCreateWorktree?.(entry),
-    },
+    ...branchMenuItems(entry),
     { separator: true },
     ...RESET_MODES.map((mode) => ({
       label: t('history.resetToHereLabel', { mode }),

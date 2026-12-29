@@ -312,98 +312,14 @@ describe('worktreeDefaultPath', () => {
   const repoPath = path.join('C:', 'Users', 'me', 'ghq', 'github.com', 'me', 'mori');
   const parent = path.dirname(repoPath);
 
-  it('nested は現行の ../<repo>.worktrees/<branch> を 1 文字も変えない', () => {
-    expect(worktreeDefaultPath(repoPath, 'mori', 'feature/abc-def', 'nested')).toBe(
-      path.join(parent, 'mori.worktrees', 'feature-abc-def'),
+  it('本体の兄弟 ../<repo>=<branch> に置く', () => {
+    expect(worktreeDefaultPath(repoPath, 'mori', 'main')).toBe(path.join(parent, 'mori=main'));
+  });
+
+  // 区切り文字が残ると、ディレクトリーが階層化して「本体の兄弟」でなくなる
+  it('ディレクトリー名に使えない文字は - に潰れる', () => {
+    expect(worktreeDefaultPath(repoPath, 'mori', 'a\\b/c:d*e?f"g<h>i|j')).toBe(
+      path.join(parent, 'mori=a-b-c-d-e-f-g-h-i-j'),
     );
-    expect(worktreeDefaultPath(repoPath, 'mori', 'main', 'nested')).toBe(
-      path.join(parent, 'mori.worktrees', 'main'),
-    );
-  });
-
-  it('ghq は本体の兄弟 ../<repo>=<branch> に置く', () => {
-    expect(worktreeDefaultPath(repoPath, 'mori', 'feature/abc-def', 'ghq')).toBe(
-      path.join(parent, 'mori=feature-abc-def'),
-    );
-    expect(worktreeDefaultPath(repoPath, 'mori', 'main', 'ghq')).toBe(
-      path.join(parent, 'mori=main'),
-    );
-  });
-
-  // ghq 配置でブランチ名の区切り文字が残ると、ディレクトリーが階層化して「本体の兄弟」で
-  // なくなる。両レイアウトで等しく潰れることを固定する。
-  it('ディレクトリー名に使えない文字はどちらのレイアウトでも - に潰れる', () => {
-    const branch = 'a\\b/c:d*e?f"g<h>i|j';
-    const flat = 'a-b-c-d-e-f-g-h-i-j';
-    expect(worktreeDefaultPath(repoPath, 'mori', branch, 'ghq')).toBe(
-      path.join(parent, `mori=${flat}`),
-    );
-    expect(worktreeDefaultPath(repoPath, 'mori', branch, 'nested')).toBe(
-      path.join(parent, 'mori.worktrees', flat),
-    );
-  });
-});
-
-describe('getWorktreeLayout / setWorktreeLayout (隔離 home, 実 config 非接触)', () => {
-  let isolatedHome: string;
-  let configDir: string;
-  let configFile: string;
-  let originalUserProfile: string | undefined;
-  let originalHome: string | undefined;
-
-  beforeEach(() => {
-    isolatedHome = fs.mkdtempSync(path.join(os.tmpdir(), 'mori-wt-layout-home-'));
-    configDir = path.join(isolatedHome, '.mori');
-    configFile = path.join(configDir, 'config.json');
-    originalUserProfile = process.env.USERPROFILE;
-    originalHome = process.env.HOME;
-    process.env.USERPROFILE = isolatedHome;
-    process.env.HOME = isolatedHome;
-    vi.resetModules();
-  });
-
-  afterEach(() => {
-    if (originalUserProfile === undefined) delete process.env.USERPROFILE;
-    else process.env.USERPROFILE = originalUserProfile;
-    if (originalHome === undefined) delete process.env.HOME;
-    else process.env.HOME = originalHome;
-    fs.rmSync(isolatedHome, { recursive: true, force: true });
-    vi.resetModules();
-  });
-
-  it('未設定なら nested (既定は現状維持)', async () => {
-    const configModule = await import('./config.js');
-    expect(configModule.getWorktreeLayout()).toBe('nested');
-  });
-
-  it('ghq を保存すると config.json に載り、読み戻せる', async () => {
-    const configModule = await import('./config.js');
-    fs.mkdirSync(configDir, { recursive: true });
-    fs.writeFileSync(configFile, JSON.stringify({ repos: [], futureTopLevelFlag: 'kept' }), 'utf8');
-
-    expect(configModule.setWorktreeLayout('ghq')).toEqual({ ok: true, layout: 'ghq' });
-    const written = JSON.parse(fs.readFileSync(configFile, 'utf8'));
-    expect(written.worktreeLayout).toBe('ghq');
-    expect(written.futureTopLevelFlag).toBe('kept'); // 他のトップレベルキーを落とさない
-    expect(configModule.getWorktreeLayout()).toBe('ghq');
-  });
-
-  it('不正な値は 400 側に落ち、既存の設定を書き換えない', async () => {
-    const configModule = await import('./config.js');
-    fs.mkdirSync(configDir, { recursive: true });
-    fs.writeFileSync(configFile, JSON.stringify({ repos: [], worktreeLayout: 'ghq' }), 'utf8');
-
-    for (const bad of ['', 'GHQ', 'Nested', null, undefined, 0, {}, ['ghq']]) {
-      const result = configModule.setWorktreeLayout(bad);
-      expect(result.ok, JSON.stringify(bad)).toBe(false);
-    }
-    expect(JSON.parse(fs.readFileSync(configFile, 'utf8')).worktreeLayout).toBe('ghq');
-  });
-
-  it('手で壊された値 (config.json 直編集) は nested に倒れる', async () => {
-    const configModule = await import('./config.js');
-    fs.mkdirSync(configDir, { recursive: true });
-    fs.writeFileSync(configFile, JSON.stringify({ repos: [], worktreeLayout: 'GHQ' }), 'utf8');
-    expect(configModule.getWorktreeLayout()).toBe('nested');
   });
 });

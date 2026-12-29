@@ -61,10 +61,6 @@ export const GIT_STRINGS = {
     ja: '新しいブランチ名 (現在の HEAD から作成して切り替え):',
     en: 'New branch name (created from and switched to the current HEAD):',
   },
-  'git.createBranchFromPrompt': {
-    ja: '新しいブランチ名 ({hash} ({subject}) から作成して切り替え):',
-    en: 'New branch name (created from {hash} ({subject}) and switched to):',
-  },
   'git.deleteBranchTitle': { ja: 'ブランチを削除', en: 'Delete branch' },
   'git.deleteBranchMessage': { ja: 'ブランチ {name} を削除しますか?', en: 'Delete branch {name}?' },
   'git.forceDeleteBranchTitle': { ja: 'ブランチを強制削除', en: 'Force-delete branch' },
@@ -142,6 +138,8 @@ export const GIT_STRINGS = {
 
   // ---- GitTab: ブランチメニュー ----
   'git.switchLabel': { ja: '切り替え', en: 'Switch' },
+  'git.createBranchMenuLabel': { ja: 'ブランチを作成…', en: 'Create branch…' },
+  'git.createWorktreeMenuLabel': { ja: 'ワークツリーを作成…', en: 'Create worktree…' },
   'git.switchedSuccess': { ja: '{name} に切り替えました', en: 'Switched to {name}.' },
   'git.mergeIntoCurrentLabel': {
     ja: "'{name}' を現在のブランチにマージ (--no-ff)",
@@ -159,11 +157,6 @@ export const GIT_STRINGS = {
     en: 'Fast-forwarded {name} to upstream.',
   },
   'git.pushedSuccess': { ja: '{name} をプッシュしました', en: 'Pushed {name}.' },
-  'git.checkoutLabel': { ja: 'チェックアウト', en: 'Check out' },
-  'git.trackingBranchCreated': {
-    ja: '{name} を追跡するローカルブランチを作成しました',
-    en: 'Created a local branch tracking {name}.',
-  },
   'git.deleteRemoteBranchMenuLabel': { ja: 'リモートブランチを削除…', en: 'Delete remote branch…' },
   'git.deleteRemoteBranchTitle': { ja: 'リモートブランチを削除', en: 'Delete remote branch' },
   'git.deleteRemoteBranchMessage': {
@@ -361,8 +354,6 @@ export const GIT_STRINGS = {
     en: "Create a commit that reverts '{hash}' ({subject})?",
   },
   'history.revertSuccess': { ja: '{hash} をリバートしました', en: 'Reverted {hash}.' },
-  'history.createBranchMenuLabel': { ja: 'ここからブランチを作成…', en: 'Create branch from here…' },
-  'history.createWorktreeMenuLabel': { ja: 'ここから Worktree を作成…', en: 'Create worktree from here…' },
   'history.resetToHereLabel': { ja: 'ここまで reset ({mode})…', en: 'Reset to here ({mode})…' },
   'history.cherryPickMenuLabel': { ja: 'このコミットをチェリーピック…', en: 'Cherry-pick this commit…' },
   'history.revertMenuLabel': { ja: 'このコミットをリバート…', en: 'Revert this commit…' },
@@ -508,28 +499,25 @@ export const GIT_STRINGS = {
     en: 'Diff is too large; the rest is omitted (over 2MB).',
   },
 
+  // ---- NewBranchFields (ブランチを作成 / ワークツリーを作成) ----
+  'newBranch.sourceLabel': { ja: 'リモートブランチ', en: 'Remote branch' },
+  'newBranch.nameLabel': { ja: '新しいブランチ名', en: 'New branch name' },
+  'newBranch.duplicate': {
+    ja: '{name} は既にあります。別の名前にしてください',
+    en: '{name} already exists. Use another name.',
+  },
+  'newBranch.track': { ja: 'リモートブランチを追跡する', en: 'Track the remote branch' },
+
   // ---- AddWorktreeModal ----
   'addWorktree.title': { ja: 'Worktree を追加 — {name}', en: 'Add worktree — {name}' },
   'addWorktree.newBranchOption': { ja: '新しいブランチを作成', en: 'Create a new branch' },
   'addWorktree.existingBranchOption': { ja: '既存のブランチ', en: 'Existing branch' },
-  'addWorktree.branchNameLabel': { ja: 'ブランチ名', en: 'Branch name' },
-  'addWorktree.baseLabel': { ja: '作成元 (base)', en: 'Base' },
   'addWorktree.branchLabel': { ja: 'ブランチ', en: 'Branch' },
   'addWorktree.inUseSuffix': { ja: ' (使用中)', en: ' (in use)' },
   'addWorktree.filterBranches': { ja: 'ブランチ名で絞り込み', en: 'Filter by branch name' },
   'addWorktree.noMatchingBranches': { ja: '一致するブランチがありません', en: 'No matching branches.' },
-  'addWorktree.layoutLabel': { ja: '配置', en: 'Layout' },
-  // 選択肢のラベルがそのまま既定パスのパターン。パス欄の placeholder でも使い回す。
-  'addWorktree.layoutNested': {
-    ja: '../{name}.worktrees/<ブランチ名>',
-    en: '../{name}.worktrees/<branch name>',
-  },
-  'addWorktree.layoutGhq': {
-    ja: '../{name}=<ブランチ名> (ghq)',
-    en: '../{name}=<branch name> (ghq)',
-  },
   'addWorktree.pathLabel': { ja: 'パス (省略可)', en: 'Path (optional)' },
-  'addWorktree.pathPlaceholder': { ja: '既定: {pattern}', en: 'Default: {pattern}' },
+  'addWorktree.pathPlaceholder': { ja: '既定: ../{name}=<ブランチ名>', en: 'Default: ../{name}=<branch name>' },
   'addWorktree.creating': { ja: '作成中...', en: 'Creating…' },
 
   // ---- BlameModal ----

@@ -826,11 +826,11 @@ export function resolveExplicitPushRefspec(input: PushResolveInput): { remote: s
 export async function addWorktree(
   repoPath: string,
   worktreePath: string,
-  opts: { branch?: string; newBranch?: string; base?: string },
+  opts: { branch?: string; newBranch?: string } & NewBranchOptions,
 ): Promise<void> {
   const args = ['worktree', 'add'];
   if (opts.newBranch) {
-    args.push('-b', opts.newBranch, worktreePath);
+    args.push(...trackArgs(opts.track), '-b', opts.newBranch, worktreePath);
     if (opts.base) args.push(opts.base);
   } else if (opts.branch) {
     args.push(worktreePath, opts.branch);
@@ -1065,26 +1065,28 @@ export async function setRemoteUrl(dir: string, name: string, url: string): Prom
 
 // ---- branches ---------------------------------------------------------------
 
-/** base (コミットハッシュ。形式の検証はルート側) は create のときだけ効く。省略時は HEAD から作る。 */
-export async function switchBranch(dir: string, branch: string, create = false, base?: string): Promise<void> {
-  const args = ['switch'];
-  if (create) args.push('-c');
-  args.push(branch);
-  if (create && base) args.push(base);
-  await runGit(dir, args);
+/** 新しいブランチの作成元 (ブランチ名かコミットハッシュ。省略時は HEAD) と、upstream の設定。 */
+export interface NewBranchOptions {
+  base?: string;
+  /** base がリモートブランチのとき、それを upstream にするか。省略時は git の設定に任せる */
+  track?: boolean;
 }
 
-/**
- * リモート追跡ブランチ (例: `origin/feature/x`) から同名のローカルブランチを作成して
- * 切り替える。`git switch --track` は -c 相当を暗黙に行い、ローカル名はリモート名を
- * 除いた部分を DWIM で自動採用する (例: `origin/feature/x` -> ローカル `feature/x`)。
- * 同名ローカルブランチが既存の場合は git 自身が拒否し、runGit が例外化する。
- * remoteBranch は listBranches() が返す git 自身の出力由来で実害はないが、新規の
- * remote 系関数群 (`--` 追加済み) との一貫性のため防御的に `--` を付ける
- * (`git switch --track --` が受理されることは実 git で確認済み)。
- */
-export async function switchBranchTracking(dir: string, remoteBranch: string): Promise<void> {
-  await runGit(dir, ['switch', '--track', '--', remoteBranch]);
+function trackArgs(track: boolean | undefined): string[] {
+  return track === undefined ? [] : [track ? '--track' : '--no-track'];
+}
+
+// branch / base の検証 (先頭 `-` の拒否など) はルート側の責務
+export async function switchBranch(
+  dir: string,
+  branch: string,
+  create = false,
+  { base, track }: NewBranchOptions = {},
+): Promise<void> {
+  await runGit(
+    dir,
+    create ? ['switch', '-c', branch, ...trackArgs(track), ...(base ? [base] : [])] : ['switch', branch],
+  );
 }
 
 export async function deleteBranch(repoPath: string, branch: string, force = false): Promise<void> {
