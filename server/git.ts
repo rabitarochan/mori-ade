@@ -1065,10 +1065,12 @@ export async function setRemoteUrl(dir: string, name: string, url: string): Prom
 
 // ---- branches ---------------------------------------------------------------
 
-export async function switchBranch(dir: string, branch: string, create = false): Promise<void> {
+/** base (コミットハッシュ。形式の検証はルート側) は create のときだけ効く。省略時は HEAD から作る。 */
+export async function switchBranch(dir: string, branch: string, create = false, base?: string): Promise<void> {
   const args = ['switch'];
   if (create) args.push('-c');
   args.push(branch);
+  if (create && base) args.push(base);
   await runGit(dir, args);
 }
 

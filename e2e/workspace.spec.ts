@@ -1,6 +1,7 @@
 // ワークスペース・タイル・ペインの回帰テスト。どれも実機の検証で見つかった不具合で、
 // 単体テストは通ったまま起きていた。テスト 1 本につき worktree を 1 つ使う (env.ts)。
 
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -444,4 +445,90 @@ test('サーバーを起動し直すと、ターミナルが元の場所 (本体
     expect(await placed()).toEqual(before);
     await page.waitForTimeout(1_500);
   }
+});
+
+test('履歴のコミットからブランチと Worktree を作れて、作成元のブランチは絞り込んで選べる', async ({ page }) => {
+  test.setTimeout(120_000); // git の起動 (worktree の作成 2 回と一覧の更新) を何度も待つ
+  const git = (...args: string[]) => execFileSync('git', ['-C', repoDir('november'), ...args], { encoding: 'utf8' }).trim();
+  const first = git('rev-parse', 'HEAD');
+  const long = `feature/${'very-long-branch-name-'.repeat(4)}end`;
+  git('commit', '-q', '--allow-empty', '-m', 'second');
+  const second = git('rev-parse', 'HEAD');
+  // git の起動は 1 回ずつ遅いので、ブランチはまとめて作る
+  const refs = [`create refs/heads/${long} ${second}`];
+  for (let i = 0; i < 30; i++) refs.push(`create refs/heads/other-${i} ${first}`);
+  execFileSync('git', ['-C', repoDir('november'), 'update-ref', '--stdin'], { input: `${refs.join('\n')}\n` });
+
+  const tile = await openWorktree(page, 'november');
+  await showView(tile, 'git');
+  await tile.locator('.git-nav-row').nth(1).click();
+  const oldest = tile.locator('.graph-row').last();
+  const dialog = page.getByRole('dialog').first();
+
+  // コミット → ブランチ (作って切り替える)
+  await oldest.click({ button: 'right' });
+  await page.getByRole('menuitem').nth(0).click();
+  await expect(dialog).toContainText(first.slice(0, 7));
+  await page.keyboard.type('from-commit');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => git('branch', '--show-current')).toBe('from-commit');
+  expect(git('rev-parse', 'HEAD')).toBe(first);
+  await expect(dialog).toBeHidden();
+  // 作成元はハッシュだけを受け付ける (git のオプションや配列を渡しても、何も起きない)
+  for (const base of ['-f', '--detach', ['main'], 'main']) {
+    const res = await page.request.post('/api/git/switch', { data: { dir: repoDir('november'), branch: 'bad', create: true, base } });
+    expect(res.status()).toBe(400);
+  }
+  expect(git('branch', '--list', 'bad')).toBe('');
+
+  // コミット → worktree (いまの作業ツリーは動かない)
+  await expect(oldest).toContainText('from-commit');
+  await oldest.click({ button: 'right' });
+  await page.getByRole('menuitem').nth(1).click();
+  await expect(dialog).toContainText(first.slice(0, 7));
+  await page.keyboard.type('wt-from-commit');
+  await dialog.getByRole('button', { name: '作成', exact: true }).click();
+  await expect(dialog).toBeHidden({ timeout: 30_000 });
+  expect(git('rev-parse', 'wt-from-commit')).toBe(first);
+  expect(git('worktree', 'list')).toContain('[wt-from-commit]');
+  expect(git('branch', '--show-current')).toBe('from-commit');
+
+  // ＋ から: 長い名前でも枠からはみ出さず、絞り込んで選べる
+  await page.locator('.repo-row').filter({ has: page.getByTitle(repoDir('november'), { exact: true }) }).hover();
+  await page
+    .locator('.repo-row')
+    .filter({ has: page.getByTitle(repoDir('november'), { exact: true }) })
+    .getByTitle('Worktree を追加')
+    .click();
+  await page.keyboard.type('wt-from-long');
+  const base = dialog.locator('#wt-base');
+  await expect(base).toContainText('from-commit');
+  await base.click();
+    // 一覧はホイールで動く (Dialog がスクロールを止めていない)
+  const list = dialog.getByRole('listbox');
+  const options = list.getByRole('option');
+  expect(await options.count()).toBeGreaterThan(30);
+  await list.evaluate((el) => (el.scrollTop = 0));
+  await list.hover();
+  await page.mouse.wheel(0, 200);
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await dialog.getByRole('combobox', { name: 'ブランチ名で絞り込み' }).fill('long-branch');
+  await expect(options).toHaveCount(1);
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}-list.png` });
+  await page.keyboard.press('Enter');
+  await expect(base).toContainText(long);
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}-selected.png` });
+  const frame = (await dialog.boundingBox())!;
+  for (const field of await dialog.locator('button, input, select').all()) {
+    const box = await field.boundingBox();
+    if (box) expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width);
+  }
+  // Esc は一覧だけを閉じ、モーダルは残る
+  await base.click();
+  await page.keyboard.press('Escape');
+  await expect(options).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: '作成', exact: true }).click();
+  await expect(dialog).toBeHidden({ timeout: 30_000 });
+  expect(git('rev-parse', 'wt-from-long')).toBe(second);
 });

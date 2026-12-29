@@ -1239,7 +1239,13 @@ app.post('/api/git/switch', asyncHandler(async (req, res) => {
   if (req.body.track === true) {
     await git.switchBranchTracking(bodyDir(req), String(req.body.branch));
   } else {
-    await git.switchBranch(bodyDir(req), String(req.body.branch), req.body.create === true);
+    // base: 履歴のコミットからブランチを作るときの、作成元のハッシュ
+    const { base } = req.body;
+    if (base !== undefined && (typeof base !== 'string' || !/^[0-9a-f]{4,40}$/i.test(base))) {
+      res.status(400).json({ error: `不正なコミットハッシュです: ${JSON.stringify(base)}` });
+      return;
+    }
+    await git.switchBranch(bodyDir(req), String(req.body.branch), req.body.create === true, base);
   }
   res.json({ ok: true });
 }));

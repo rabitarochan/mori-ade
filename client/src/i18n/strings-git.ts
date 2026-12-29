@@ -61,6 +61,10 @@ export const GIT_STRINGS = {
     ja: '新しいブランチ名 (現在の HEAD から作成して切り替え):',
     en: 'New branch name (created from and switched to the current HEAD):',
   },
+  'git.createBranchFromPrompt': {
+    ja: '新しいブランチ名 ({hash} ({subject}) から作成して切り替え):',
+    en: 'New branch name (created from {hash} ({subject}) and switched to):',
+  },
   'git.deleteBranchTitle': { ja: 'ブランチを削除', en: 'Delete branch' },
   'git.deleteBranchMessage': { ja: 'ブランチ {name} を削除しますか?', en: 'Delete branch {name}?' },
   'git.forceDeleteBranchTitle': { ja: 'ブランチを強制削除', en: 'Force-delete branch' },
@@ -357,6 +361,8 @@ export const GIT_STRINGS = {
     en: "Create a commit that reverts '{hash}' ({subject})?",
   },
   'history.revertSuccess': { ja: '{hash} をリバートしました', en: 'Reverted {hash}.' },
+  'history.createBranchMenuLabel': { ja: 'ここからブランチを作成…', en: 'Create branch from here…' },
+  'history.createWorktreeMenuLabel': { ja: 'ここから Worktree を作成…', en: 'Create worktree from here…' },
   'history.resetToHereLabel': { ja: 'ここまで reset ({mode})…', en: 'Reset to here ({mode})…' },
   'history.cherryPickMenuLabel': { ja: 'このコミットをチェリーピック…', en: 'Cherry-pick this commit…' },
   'history.revertMenuLabel': { ja: 'このコミットをリバート…', en: 'Revert this commit…' },
@@ -510,6 +516,8 @@ export const GIT_STRINGS = {
   'addWorktree.baseLabel': { ja: '作成元 (base)', en: 'Base' },
   'addWorktree.branchLabel': { ja: 'ブランチ', en: 'Branch' },
   'addWorktree.inUseSuffix': { ja: ' (使用中)', en: ' (in use)' },
+  'addWorktree.filterBranches': { ja: 'ブランチ名で絞り込み', en: 'Filter by branch name' },
+  'addWorktree.noMatchingBranches': { ja: '一致するブランチがありません', en: 'No matching branches.' },
   'addWorktree.layoutLabel': { ja: '配置', en: 'Layout' },
   // 選択肢のラベルがそのまま既定パスのパターン。パス欄の placeholder でも使い回す。
   'addWorktree.layoutNested': {

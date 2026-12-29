@@ -12,9 +12,21 @@ import { Label } from '@/components/ui/label';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { useDeck } from '../store';
-import type { ActiveRepo, BranchInfo, WorktreeLayout } from '../types';
+import type { ActiveRepo, BranchInfo, LogEntry, WorktreeLayout } from '../types';
+import BranchSelect from './BranchSelect';
 
-export default function AddWorktreeModal({ repo, onClose }: { repo: ActiveRepo; onClose: () => void }) {
+export default function AddWorktreeModal({
+  repo,
+  from,
+  onCreated,
+  onClose,
+}: {
+  repo: ActiveRepo;
+  /** 作成元を履歴のコミットに固定する。省略時は作成元のブランチをここで選ぶ */
+  from?: LogEntry;
+  onCreated?: () => void;
+  onClose: () => void;
+}) {
   const t = useT();
   const refresh = useDeck((s) => s.refresh);
   const [branches, setBranches] = useState<BranchInfo[]>([]);
@@ -61,10 +73,11 @@ export default function AddWorktreeModal({ repo, onClose }: { repo: ActiveRepo; 
       await api.addWorktree(repo.id, {
         branch: mode === 'existing' ? branch : undefined,
         newBranch: mode === 'new' ? newBranch.trim() : undefined,
-        base: mode === 'new' && base ? base : undefined,
+        base: from?.hash ?? (mode === 'new' && base ? base : undefined),
         path: path.trim() || undefined,
       });
       await refresh();
+      onCreated?.();
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -89,20 +102,22 @@ export default function AddWorktreeModal({ repo, onClose }: { repo: ActiveRepo; 
         <DialogHeader>
           <DialogTitle>{t('addWorktree.title', { name: repo.name })}</DialogTitle>
         </DialogHeader>
-        <div className="grid gap-4">
-          <div className="flex items-center gap-5 text-sm">
-            <label className="flex items-center gap-1.5">
-              <input type="radio" checked={mode === 'new'} onChange={() => setMode('new')} />
-              {t('addWorktree.newBranchOption')}
-            </label>
-            <label className="flex items-center gap-1.5">
-              <input type="radio" checked={mode === 'existing'} onChange={() => setMode('existing')} />
-              {t('addWorktree.existingBranchOption')}
-            </label>
-          </div>
+        <div className="grid min-w-0 gap-4">
+          {!from && (
+            <div className="flex items-center gap-5 text-sm">
+              <label className="flex items-center gap-1.5">
+                <input type="radio" checked={mode === 'new'} onChange={() => setMode('new')} />
+                {t('addWorktree.newBranchOption')}
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input type="radio" checked={mode === 'existing'} onChange={() => setMode('existing')} />
+                {t('addWorktree.existingBranchOption')}
+              </label>
+            </div>
+          )}
           {mode === 'new' ? (
             <>
-              <div className="grid grid-cols-[110px_1fr] items-center gap-3">
+              <div className="grid grid-cols-[110px_minmax(0,1fr)] items-center gap-3">
                 <Label htmlFor="wt-new-branch">{t('addWorktree.branchNameLabel')}</Label>
                 <Input
                   id="wt-new-branch"
@@ -112,34 +127,28 @@ export default function AddWorktreeModal({ repo, onClose }: { repo: ActiveRepo; 
                   placeholder="feature/awesome"
                 />
               </div>
-              <div className="grid grid-cols-[110px_1fr] items-center gap-3">
+              <div className="grid grid-cols-[110px_minmax(0,1fr)] items-center gap-3">
                 <Label htmlFor="wt-base">{t('addWorktree.baseLabel')}</Label>
-                <select id="wt-base" value={base} onChange={(e) => setBase(e.target.value)}>
-                  {branches.map((b) => (
-                    <option key={b.name} value={b.name}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
+                {from ? (
+                  <div id="wt-base" className="truncate text-sm" title={from.subject}>
+                    {from.shortHash} {from.subject}
+                  </div>
+                ) : (
+                  <BranchSelect id="wt-base" branches={branches} value={base} onChange={setBase} placeholder="HEAD" />
+                )}
               </div>
             </>
           ) : (
-            <div className="grid grid-cols-[110px_1fr] items-center gap-3">
+            <div className="grid grid-cols-[110px_minmax(0,1fr)] items-center gap-3">
               <Label htmlFor="wt-branch">{t('addWorktree.branchLabel')}</Label>
-              <select id="wt-branch" value={branch} onChange={(e) => setBranch(e.target.value)}>
-                {locals.map((b) => (
-                  <option key={b.name} value={b.name} disabled={!!b.worktreePath}>
-                    {b.name}
-                    {b.worktreePath ? t('addWorktree.inUseSuffix') : ''}
-                  </option>
-                ))}
-              </select>
+              <BranchSelect id="wt-branch" branches={locals} value={branch} onChange={setBranch} disableInUse />
             </div>
           )}
-          <div className="grid grid-cols-[110px_1fr] items-center gap-3">
+          <div className="grid grid-cols-[110px_minmax(0,1fr)] items-center gap-3">
             <Label htmlFor="wt-layout">{t('addWorktree.layoutLabel')}</Label>
             <select
               id="wt-layout"
+              className="w-full min-w-0"
               value={layout}
               onChange={(e) => changeLayout(e.target.value as WorktreeLayout)}
             >
@@ -147,7 +156,7 @@ export default function AddWorktreeModal({ repo, onClose }: { repo: ActiveRepo; 
               <option value="ghq">{t('addWorktree.layoutGhq', { name: repo.name })}</option>
             </select>
           </div>
-          <div className="grid grid-cols-[110px_1fr] items-center gap-3">
+          <div className="grid grid-cols-[110px_minmax(0,1fr)] items-center gap-3">
             <Label htmlFor="wt-path">{t('addWorktree.pathLabel')}</Label>
             <Input
               id="wt-path"

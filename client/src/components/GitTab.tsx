@@ -13,12 +13,14 @@ import type {
   BranchInfo,
   GitOperation,
   GitOperationAction,
+  LogEntry,
   RemoteInfo,
   StashEntry,
   StatusFile,
   TagInfo,
   Worktree,
 } from '../types';
+import AddWorktreeModal from './AddWorktreeModal';
 import BranchTree from './BranchTree';
 import ChangesTab from './ChangesTab';
 import { useConfirm } from './ConfirmDialog';
@@ -76,6 +78,8 @@ export default function GitTab({
   const [branchMenu, setBranchMenu] = useState<{ x: number; y: number; branch: BranchInfo } | null>(
     null,
   );
+  // 履歴の「ここから Worktree を作成」で選んだコミット。null = モーダルを閉じている
+  const [worktreeBase, setWorktreeBase] = useState<LogEntry | null>(null);
   // リモート同期バー (fetch/pull/push)。P8-2 で WorktreeView ヘッダーから移設。
   // busy は act() が持つので、これはスピナー表示用の「どのボタンか」だけを持つ。
   const [syncing, setSyncing] = useState<'fetch' | 'pull' | 'push' | null>(null);
@@ -251,15 +255,18 @@ export default function GitTab({
     }
   };
 
-  const createBranch = async () => {
+  /** from (履歴で選んだコミット) を省略すると HEAD から作る。 */
+  const createBranch = async (from?: LogEntry) => {
     const name = await promptDialog({
       title: t('git.createBranchTitle'),
-      message: t('git.createBranchPrompt'),
+      message: from
+        ? t('git.createBranchFromPrompt', { hash: from.shortHash, subject: from.subject })
+        : t('git.createBranchPrompt'),
       confirmLabel: t('git.create'),
     });
     if (!name?.trim()) return;
     void act(
-      () => api.switchBranch(dir, name.trim(), true),
+      () => api.switchBranch(dir, name.trim(), true, from?.hash),
       t('git.createdSuccess', { name: name.trim() }),
     );
   };
@@ -1114,6 +1121,8 @@ export default function GitTab({
                 dirty={resetLossCount}
                 untracked={untrackedCount}
                 onAct={act}
+                onCreateBranch={(entry) => void createBranch(entry)}
+                onCreateWorktree={repo.gitMode === 'root' ? setWorktreeBase : undefined}
               />
             )}
           </div>
@@ -1137,6 +1146,17 @@ export default function GitTab({
           y={syncMenu.y}
           items={syncMenuItems}
           onClose={() => setSyncMenu(null)}
+        />
+      )}
+      {worktreeBase && (
+        <AddWorktreeModal
+          repo={repo}
+          from={worktreeBase}
+          onCreated={() => {
+            load();
+            setReloadKey((k) => k + 1); // 履歴に新しいブランチの印を出す
+          }}
+          onClose={() => setWorktreeBase(null)}
         />
       )}
       {dialog}

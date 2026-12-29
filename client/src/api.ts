@@ -223,8 +223,9 @@ export const api = {
       dir,
       forceWithLease: opts?.forceWithLease === true,
     }),
-  switchBranch: (dir: string, branch: string, create = false) =>
-    post<void>('/api/git/switch', { dir, branch, create }),
+  // base は create のときの作成元 (コミットハッシュ)。省略時は HEAD
+  switchBranch: (dir: string, branch: string, create = false, base?: string) =>
+    post<void>('/api/git/switch', { dir, branch, create, base }),
   // リモート追跡ブランチ (例: origin/feature/x) から同名ローカルブランチを作成して切り替える
   switchBranchTracking: (dir: string, remoteBranch: string) =>
     post<void>('/api/git/switch', { dir, branch: remoteBranch, track: true }),
