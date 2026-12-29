@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Group, Separator } from 'react-resizable-panels';
 import { api } from '../api';
+import { switchTargets, type BranchOrigin } from '../branchSource';
 import { bumpGitEpoch } from '../gitEpoch';
 import { useT, type StringKey } from '../i18n';
 import { PANE_DEFAULT_PCT, paneSplitSizes } from '../layout/paneWidths';
@@ -19,10 +20,12 @@ import type {
   TagInfo,
   Worktree,
 } from '../types';
+import AddWorktreeModal from './AddWorktreeModal';
 import BranchTree from './BranchTree';
 import ChangesTab from './ChangesTab';
 import { useConfirm } from './ConfirmDialog';
 import ContextMenu, { type ContextMenuItem } from './ContextMenu';
+import CreateBranchModal from './CreateBranchModal';
 import DiffTabsPane, { conflictTabKey, diffTabKey, stashTabKey, type WorkTab } from './DiffTabsPane';
 import HistoryTab from './HistoryTab';
 import { usePrompt } from './PromptDialog';
@@ -76,6 +79,8 @@ export default function GitTab({
   const [branchMenu, setBranchMenu] = useState<{ x: number; y: number; branch: BranchInfo } | null>(
     null,
   );
+  // 右クリックの「ブランチを作成…」「ワークツリーを作成…」のモーダル。null = 閉じている
+  const [createModal, setCreateModal] = useState<{ kind: 'branch' | 'worktree'; origin: BranchOrigin } | null>(null);
   // リモート同期バー (fetch/pull/push)。P8-2 で WorktreeView ヘッダーから移設。
   // busy は act() が持つので、これはスピナー表示用の「どのボタンか」だけを持つ。
   const [syncing, setSyncing] = useState<'fetch' | 'pull' | 'push' | null>(null);
@@ -505,8 +510,45 @@ export default function GitTab({
           ]
         : [];
 
+  /** 履歴のコミット・ブランチ一覧・リモート一覧の右クリックメニューに共通の 3 項目。 */
+  const originMenuItems = (origin: BranchOrigin): ContextMenuItem[] => {
+    const targets = switchTargets(branches, origin, currentBranch);
+    // 他の worktree で使用中・未コミットの変更と衝突、などで切り替えられないときは git のエラーを表示する
+    const switchTo = (name: string) =>
+      void act(() => api.switchBranch(dir, name), t('git.switchedSuccess', { name }));
+    return [
+      targets.length > 1
+        ? {
+            label: t('git.switchLabel'),
+            icon: 'arrow-swap',
+            disabled: busy,
+            children: targets.map((name) => ({ label: name, onClick: () => switchTo(name) })),
+          }
+        : {
+            label: t('git.switchLabel'),
+            icon: 'arrow-swap',
+            disabled: busy || targets.length === 0,
+            onClick: () => switchTo(targets[0]),
+          },
+      {
+        label: t('git.createBranchMenuLabel'),
+        icon: 'git-branch',
+        disabled: busy || !!operation,
+        onClick: () => setCreateModal({ kind: 'branch', origin }),
+      },
+      {
+        label: t('git.createWorktreeMenuLabel'),
+        icon: 'add',
+        // この作業ツリーには触らないので operation の進行中でも作れる。git ルートのサブフォルダーを
+        // 登録したリポジトリーでは、サイドバーの「＋」と同じく worktree を扱わない
+        disabled: busy || repo.gitMode !== 'root',
+        onClick: () => setCreateModal({ kind: 'worktree', origin }),
+      },
+    ];
+  };
+
   // BranchTree はカレントブランチ行でも右クリックを許すので、ここで項目別に制御する:
-  // 切り替え/マージ 2 種/削除は git 自身も拒否する自明な無効操作なので UI 上も disabled にし、
+  // マージ 2 種/削除は git 自身も拒否する自明な無効操作なので UI 上も disabled にし、
   // 「名前を変更…」だけはカレントブランチでも動作する (renameBranch 参照) ので有効のままにする。
   //
   // カレント判定は b.current (api.branches(repo.id) が repo.path = メイン worktree の HEAD で
@@ -518,13 +560,8 @@ export default function GitTab({
     const usedElsewhere = !!b.worktreePath && b.worktreePath !== worktree.path.replace(/\\/g, '/');
     const isCurrent = b.name === currentBranch;
     return [
-      {
-        label: t('git.switchLabel'),
-        icon: 'arrow-swap',
-        disabled: busy || usedElsewhere || isCurrent,
-        onClick: () =>
-          void act(() => api.switchBranch(dir, b.name), t('git.switchedSuccess', { name: b.name })),
-      },
+      ...originMenuItems({ branch: b }),
+      { separator: true },
       {
         label: t('git.mergeIntoCurrentLabel', { name: b.name }),
         icon: 'git-merge',
@@ -609,16 +646,8 @@ export default function GitTab({
   };
 
   const remoteBranchMenuItems = (b: BranchInfo): ContextMenuItem[] => [
-    {
-      label: t('git.checkoutLabel'),
-      icon: 'arrow-swap',
-      disabled: busy,
-      onClick: () =>
-        void act(
-          () => api.switchBranchTracking(dir, b.name),
-          t('git.trackingBranchCreated', { name: b.name }),
-        ),
-    },
+    ...originMenuItems({ branch: b }),
+    { separator: true },
     {
       label: t('git.deleteRemoteBranchMenuLabel'),
       icon: 'trash',
@@ -1114,6 +1143,7 @@ export default function GitTab({
                 dirty={resetLossCount}
                 untracked={untrackedCount}
                 onAct={act}
+                branchMenuItems={(entry) => originMenuItems({ commit: entry })}
               />
             )}
           </div>
@@ -1137,6 +1167,28 @@ export default function GitTab({
           y={syncMenu.y}
           items={syncMenuItems}
           onClose={() => setSyncMenu(null)}
+        />
+      )}
+      {createModal?.kind === 'branch' && (
+        <CreateBranchModal
+          dir={dir}
+          branches={branches}
+          origin={createModal.origin}
+          // 作成は済んでいる。act には、作成後の読み直しと結果の表示だけをさせる
+          onCreated={(name) => void act(async () => {}, t('git.createdSuccess', { name }))}
+          onClose={() => setCreateModal(null)}
+        />
+      )}
+      {createModal?.kind === 'worktree' && (
+        <AddWorktreeModal
+          repo={repo}
+          origin={createModal.origin}
+          initialBranches={branches}
+          onCreated={() => {
+            load();
+            setReloadKey((k) => k + 1); // 履歴に新しいブランチの印を出す
+          }}
+          onClose={() => setCreateModal(null)}
         />
       )}
       {dialog}

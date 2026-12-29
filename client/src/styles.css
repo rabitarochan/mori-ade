@@ -2348,8 +2348,12 @@ button.statusbar-item:hover:not(:disabled) {
   color: var(--fg-dim);
   opacity: 0.7;
 }
+/* 一覧の末尾に置くが、スクロールしなくても見えるよう下端に貼り付ける */
 .git-side-msg {
-  margin: 8px 10px 0;
+  position: sticky;
+  bottom: -8px; /* .git-side の padding-bottom のぶん */
+  background: var(--bg-panel);
+  padding: 8px 10px;
   font-size: 11px;
   color: var(--fg-dim);
   white-space: pre-wrap;

@@ -53,10 +53,8 @@ the "Previous sessions" list of a pane cover Claude Code only; resume a Codex ch
 ## Features
 
 - Register repositories and view them as a deck (branch, change count, and agent status for every worktree).
-- Add Git worktrees (new or existing branch) and remove them — the default path is `../<repo>.worktrees/<branch>`.
-  The "Layout" dropdown in the Add worktree dialog switches that default to `../<repo>=<branch>` (the **ghq** layout,
-  where worktrees sit next to the repository inside `<ghq root>/<host>/<user>/`). The choice is remembered in
-  `~/.mori/config.json`; the default is unchanged, so nothing moves unless you pick it.
+- Add Git worktrees (new or existing branch) and remove them — the default path is `../<repo>=<branch>`.
+  Create one from any commit or branch by right-clicking it in the Git view.
 - **Workspaces of tiles, one worktree per tile**: the main area is a VS Code-style tile layout (split, drag to resize,
   drag to rearrange) in which **each tile belongs to a worktree** — its header shows the repository and branch — so
   several worktrees sit side by side. Clicking a worktree in the sidebar adds a tile for it (or focuses the one already

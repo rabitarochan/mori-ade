@@ -28,6 +28,7 @@ export const REPOS = [
   'kilo',
   'lima',
   'mike',
+  'november',
 ] as const;
 export type Repo = (typeof REPOS)[number];
 

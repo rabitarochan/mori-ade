@@ -30,7 +30,6 @@ import type {
   TreeEntry,
   TreeStatusEntry,
   UsageSnapshot,
-  WorktreeLayout,
 } from './types';
 import { metrics } from './metrics/core';
 import { routeTemplate } from './metrics/routeTemplate';
@@ -100,11 +99,9 @@ export const api = {
     request<RepoLayoutResponse>(`/api/repo-groups/${q(id)}`, { method: 'DELETE' }),
   reorderRepoGroups: (order: string[]) => put<RepoLayoutResponse>('/api/repo-groups/order', { order }),
 
-  settings: () => request<{ worktreeLayout: WorktreeLayout; homeDir: string }>('/api/settings'),
-  saveSettings: (worktreeLayout: WorktreeLayout) =>
-    put<{ worktreeLayout: WorktreeLayout }>('/api/settings', { worktreeLayout }),
+  settings: () => request<{ homeDir: string }>('/api/settings'),
 
-  addWorktree: (repoId: string, body: { branch?: string; newBranch?: string; base?: string; path?: string }) =>
+  addWorktree: (repoId: string, body: { branch?: string; newBranch?: string; base?: string; track?: boolean; path?: string }) =>
     post<{ ok: boolean; path: string }>(`/api/repos/${repoId}/worktrees`, body),
   removeWorktree: (repoId: string, path: string, force: boolean) =>
     request<void>(`/api/repos/${repoId}/worktrees?path=${q(path)}&force=${force ? '1' : '0'}`, {
@@ -225,9 +222,9 @@ export const api = {
     }),
   switchBranch: (dir: string, branch: string, create = false) =>
     post<void>('/api/git/switch', { dir, branch, create }),
-  // リモート追跡ブランチ (例: origin/feature/x) から同名ローカルブランチを作成して切り替える
-  switchBranchTracking: (dir: string, remoteBranch: string) =>
-    post<void>('/api/git/switch', { dir, branch: remoteBranch, track: true }),
+  // base (ブランチ名かコミットハッシュ) から作って切り替える。track は base がリモートブランチのときだけ渡す
+  createBranch: (dir: string, opts: { name: string; base?: string; track?: boolean }) =>
+    post<void>('/api/git/switch', { dir, branch: opts.name, create: true, base: opts.base, track: opts.track }),
   deleteBranch: (dir: string, branch: string, force = false) =>
     post<void>('/api/git/branch-delete', { dir, branch, force }),
   renameBranch: (dir: string, oldName: string, newName: string) =>

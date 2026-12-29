@@ -50,7 +50,7 @@ fs.mkdirSync(path.join(home, '.mori'), { recursive: true });
 const real = JSON.parse(fs.readFileSync(path.join(realHome, '.mori', 'config.json'), 'utf8'));
 fs.writeFileSync(
   path.join(home, '.mori', 'config.json'),
-  JSON.stringify({ repos: real.repos, groups: real.groups ?? [], worktreeLayout: real.worktreeLayout }, null, 2),
+  JSON.stringify({ repos: real.repos, groups: real.groups ?? [] }, null, 2),
 );
 
 // ---- 変更検知を試す一時リポジトリー (main + linked worktree)

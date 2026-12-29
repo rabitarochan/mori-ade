@@ -1,6 +1,7 @@
 // ワークスペース・タイル・ペインの回帰テスト。どれも実機の検証で見つかった不具合で、
 // 単体テストは通ったまま起きていた。テスト 1 本につき worktree を 1 つ使う (env.ts)。
 
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -444,4 +445,180 @@ test('サーバーを起動し直すと、ターミナルが元の場所 (本体
     expect(await placed()).toEqual(before);
     await page.waitForTimeout(1_500);
   }
+});
+
+test('履歴・ブランチ一覧・リモート一覧の右クリックから、切り替えとブランチ / ワークツリーの作成ができる', async ({ page }) => {
+  test.setTimeout(180_000); // git の起動 (worktree の作成と一覧の更新) を何度も待つ
+  const dir = repoDir('november');
+  const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim();
+  const long = `feat/${'very-long-branch-name-'.repeat(4)}end`;
+  // first: ローカルだけ / second: リモート 1 つ / third: リモート 2 つ
+  const first = git('rev-parse', 'HEAD');
+  git('commit', '-q', '--allow-empty', '-m', 'second');
+  const second = git('rev-parse', 'HEAD');
+  git('commit', '-q', '--allow-empty', '-m', 'third');
+  const third = git('rev-parse', 'HEAD');
+  git('remote', 'add', 'origin', 'https://example.invalid/november.git');
+  const refs = [
+    `heads/old ${first}`,
+    `remotes/origin/feat/one ${second}`,
+    `remotes/origin/feat/a ${third}`,
+    `remotes/origin/${long} ${third}`,
+    ...Array.from({ length: 30 }, (_, i) => `heads/other-${i} ${third}`),
+  ];
+  execFileSync('git', ['-C', dir, 'update-ref', '--stdin'], { input: refs.map((r) => `create refs/${r}\n`).join('') });
+
+  // サーバーは、ブランチ名でもハッシュでもないもの (git のオプションや配列) を受け付けない
+  for (const base of ['-f', '--detach', ['main']]) {
+    const res = await page.request.post('/api/git/switch', { data: { dir, branch: 'bad', create: true, base } });
+    expect(res.status()).toBe(400);
+  }
+  expect(git('branch', '--list', 'bad')).toBe('');
+
+  const tile = await openWorktree(page, 'november');
+  await showView(tile, 'git');
+  await tile.locator('.git-nav-row').nth(1).click();
+  const commit = (subject: string) => tile.locator('.graph-row').filter({ has: page.getByText(subject, { exact: true }) });
+  // 名前では選ばない: アイコンフォントの文字が名前に混じる
+  const menu = (label: string) => page.getByRole('menuitem').and(page.getByText(label, { exact: true }));
+  const dialog = page.getByRole('dialog').first();
+  const source = dialog.locator('#nb-source');
+  const name = dialog.locator('#nb-name');
+  const track = dialog.getByRole('checkbox');
+  const list = dialog.getByRole('listbox');
+  const ok = dialog.getByRole('button', { name: 'OK', exact: true });
+  // 操作の結果。これが出るまでは一覧と履歴の読み直しが続き、開いたメニューは閉じられる
+  const message = tile.locator('.git-side-msg');
+  const done = (text: string) => expect(message).toContainText(`✓ ${text}`, { timeout: 30_000 });
+  const shot = async (n: string) => {
+    if (!process.env.E2E_SHOTS) return;
+    await page.waitForTimeout(400); // 開くアニメーションを待つ
+    await page.screenshot({ path: `${process.env.E2E_SHOTS}-${n}.png` });
+  };
+
+  // リモートの無いコミット: ID から作る。同じ名前のブランチがあれば作れない
+  await commit('init').click({ button: 'right' });
+  await expect(menu('切り替え')).toBeEnabled();
+  await shot('menu');
+  await menu('ブランチを作成…').click();
+  await expect(source).toContainText(first.slice(0, 7));
+  await expect(name).toHaveValue('');
+  await expect(track).toBeDisabled();
+  await source.click();
+  await expect(list.getByRole('option').first()).toContainText(first.slice(0, 7));
+  await expect(list.getByRole('separator')).toHaveCount(2);
+  // 一覧はホイールで動く (Dialog がスクロールを止めていない)
+  await list.hover();
+  await page.mouse.wheel(0, 200);
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  // Esc は一覧だけを閉じ、モーダルは残る
+  await page.keyboard.press('Escape');
+  await expect(list).toBeHidden();
+  await name.fill('main');
+  await expect(dialog).toContainText('main は既にあります');
+  await expect(ok).toBeDisabled();
+  await name.fill('from-id');
+  await ok.click();
+  await expect(dialog).toBeHidden({ timeout: 30_000 });
+  await done('from-id');
+  expect(git('branch', '--show-current')).toBe('from-id');
+  expect(git('rev-parse', 'HEAD')).toBe(first);
+
+  // リモートが 1 つ: それが選ばれ、名前を変えても追跡する
+  await commit('second').click({ button: 'right' });
+  await expect(menu('切り替え')).toBeDisabled();
+  await menu('ブランチを作成…').click();
+  await expect(source).toContainText('origin/feat/one');
+  await expect(name).toHaveValue('feat/one');
+  await expect(track).toBeChecked();
+  await source.click();
+  await expect(list.getByRole('separator')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await name.fill('feat/one-ログイン');
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeHidden({ timeout: 30_000 });
+  await done('feat/one-ログイン');
+  expect(git('rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/feat/one');
+  expect(git('rev-parse', 'HEAD')).toBe(second);
+
+  // リモートが複数: 昇順の先頭が選ばれ、選び直すと名前も変わる。追跡は外せる
+  await commit('third').click({ button: 'right' });
+  await menu('ブランチを作成…').click();
+  await expect(source).toContainText('origin/feat/a');
+  await expect(name).toHaveValue('feat/a');
+  await source.click();
+  await expect(list.getByRole('separator')).toHaveCount(2);
+  await shot('branch-list');
+  await page.keyboard.type('long-branch');
+  await page.keyboard.press('Enter');
+  await expect(name).toHaveValue(long);
+  await shot('branch');
+  const frame = (await dialog.boundingBox())!;
+  for (const field of await dialog.locator('button, input').all()) {
+    const box = await field.boundingBox();
+    if (box) expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width);
+  }
+  await name.fill('no-track');
+  await track.uncheck();
+  await ok.click();
+  await expect(dialog).toBeHidden({ timeout: 30_000 });
+  await done('no-track');
+  expect(git('for-each-ref', '--format=%(objectname) %(upstream)', 'refs/heads/no-track')).toBe(third);
+
+  // 切り替え: ローカルブランチが 2 つあるコミットでは、どれへ切り替えるかを選ぶ
+  await commit('init').click({ button: 'right' });
+  await menu('切り替え').hover();
+  await menu('old').click();
+  await done('old');
+  expect(git('branch', '--show-current')).toBe('old');
+
+  // ローカルブランチの行 → ワークツリー
+  const row = (title: string) => tile.locator('.git-branch-row').and(page.getByTitle(title, { exact: true }));
+  await row('main').click({ button: 'right' });
+  await menu('ワークツリーを作成…').click();
+  await expect(source).toContainText('main');
+  await expect(dialog.getByRole('tab')).toHaveCount(2);
+  await expect(dialog.locator('select')).toHaveCount(0);
+  await expect(dialog.locator('#wt-path')).toHaveAttribute('placeholder', '既定: ../november=<ブランチ名>');
+  await name.fill('wt/new');
+  await shot('worktree');
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeHidden({ timeout: 30_000 });
+  expect(git('worktree', 'list')).toMatch(/november=wt-new\s.*\[wt\/new\]/);
+  expect(git('branch', '--show-current')).toBe('old');
+
+  // 既存のブランチのタブ: 使用中のブランチは選べない
+  await row('other-0').click({ button: 'right' });
+  await menu('ワークツリーを作成…').click();
+  await dialog.getByRole('tab').nth(1).click();
+  const existing = dialog.locator('#wt-branch');
+  await expect(existing).toContainText('other-0');
+  await existing.click();
+  await page.keyboard.type('old');
+  await expect(list.getByRole('option')).toHaveText(['old (使用中)']);
+  await page.keyboard.press('Enter');
+  await shot('worktree-existing');
+  await page.keyboard.press('Escape');
+  await expect(existing).toContainText('other-0');
+  await dialog.getByRole('button', { name: '作成', exact: true }).click();
+  await expect(dialog).toBeHidden({ timeout: 30_000 });
+  expect(git('worktree', 'list')).toContain('[other-0]');
+
+  // 他の worktree で使用中のブランチへは切り替えられず、理由が見える
+  await row('other-0').click({ button: 'right' });
+  await menu('切り替え').click();
+  await expect(message).toContainText('other-0', { timeout: 30_000 });
+  await expect(message).toContainText('⚠');
+  await expect(message).toBeInViewport({ ratio: 1 });
+  await shot('switch-error');
+  expect(git('branch', '--show-current')).toBe('old');
+
+  // リモート一覧の行: 追跡しているローカルブランチへ切り替えられる
+  await tile.locator('.git-section-head').nth(2).click();
+  await tile.locator('.git-branch-folder-row').filter({ hasText: 'origin' }).click();
+  await tile.locator('.git-branch-folder-row').filter({ hasText: 'feat' }).last().click();
+  await row('origin/feat/one').click({ button: 'right' });
+  await menu('切り替え').click();
+  await done('feat/one-ログイン');
+  expect(git('branch', '--show-current')).toBe('feat/one-ログイン');
 });
