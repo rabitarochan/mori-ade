@@ -1,0 +1,29 @@
+# 補助プロセス (server/gitReadHelper.ts) の答えが、どの OS でも git コマンドと一致することを確かめる
+name: git-read
+
+on:
+  push:
+    paths:
+      - 'server/git*.ts'
+      - package-lock.json
+      - .github/workflows/git-read.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run server/gitRead.test.ts server/git.test.ts --reporter=verbose
