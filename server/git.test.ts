@@ -1044,7 +1044,8 @@ describe('resolveGitDir / resolveGitCommonDir', { timeout: 30_000 }, () => {
   const git = (cwd: string, ...args: string[]) =>
     execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   /** git 自身の答え (git rev-parse --git-common-dir) と同じ場所を指しているか。 */
-  const sameDir = (a: string, b: string) => fs.realpathSync(a) === fs.realpathSync(b);
+  // native でないと Windows の短縮パス (RUNNER~1 など) が展開されず、同じ場所でも一致しない。
+  const sameDir = (a: string, b: string) => fs.realpathSync.native(a) === fs.realpathSync.native(b);
 
   function makeRepo(): { main: string; linked: string } {
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'mori-commondir-'));

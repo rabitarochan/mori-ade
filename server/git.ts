@@ -3,6 +3,7 @@ import path from 'node:path';
 import { childEnv } from './childEnv.js';
 import { decodeBuffer, decodeWithEncoding } from './encoding.js';
 import { MAX_FILE_SIZE } from './files.js';
+import { gitRead } from './gitRead.js';
 import { gitRunner, type GitExecResult } from './gitRunner.js';
 import { metrics } from './metrics/index.js';
 import { gitSubcommand } from './metrics/names.js';
@@ -200,6 +201,12 @@ export async function init(dir: string): Promise<void> {
 
 /** Tracked + untracked (non-ignored) files, root-relative with forward slashes. */
 export async function listFiles(dir: string): Promise<string[]> {
+  const root = resolveGitRoot(dir);
+  const read = root && await gitRead('files', root);
+  if (read) {
+    const sub = path.relative(root, dir).replaceAll(path.sep, '/');
+    return sub ? read.filter((file) => file.startsWith(`${sub}/`)).map((file) => file.slice(sub.length + 1)) : read;
+  }
   // -z: NUL separators and no C-quoting — non-ASCII paths arrive as raw UTF-8
   const out = await runGit(dir, ['ls-files', '--cached', '--others', '--exclude-standard', '-z']);
   return out.split('\0').filter(Boolean);
@@ -214,6 +221,8 @@ export interface WorktreeInfo {
 }
 
 export async function listWorktrees(repoPath: string): Promise<WorktreeInfo[]> {
+  const read = await gitRead('worktrees', repoPath);
+  if (read) return read;
   const out = await runGit(repoPath, ['worktree', 'list', '--porcelain']);
   const worktrees: WorktreeInfo[] = [];
   let current: Partial<WorktreeInfo> | null = null;
@@ -266,6 +275,8 @@ export interface StatusFile {
 
 /** ブランチの集計とファイル一覧を git 1 本で取る (この端末では git の起動 1 回が数百 ms かかる)。 */
 export async function getStatus(dir: string): Promise<{ branch: BranchStatus; files: StatusFile[] }> {
+  const read = await gitRead('status', dir);
+  if (read) return read;
   // untracked-files=all: untracked ディレクトリーの中身も 1 ファイルずつ出す (UI の一覧と件数を揃える)
   // --no-optional-locks: 読み取り専用の呼び出しなので index を書き戻させない。
   // 付けないと、ポーリングが全 worktree で index.lock を取りに行き、ユーザーや
@@ -374,6 +385,8 @@ export interface TreeStatusEntry {
  * directories or individual files. Throws on a non-git directory.
  */
 export async function getTreeStatus(dir: string): Promise<TreeStatusEntry[]> {
+  const read = await gitRead('tree', dir);
+  if (read) return read;
   // Default (normal) untracked mode so fully-untracked / fully-ignored directories
   // collapse into a single "dir/" entry instead of expanding into thousands of
   // files (e.g. node_modules). Descendants are colored by prefix on the client.
@@ -564,6 +577,8 @@ export async function getCommitFiles(dir: string, hash: string): Promise<CommitF
 
 /** Full raw commit message (subject + blank line + body, if any) for a single commit. */
 export async function getCommitMessage(dir: string, hash: string): Promise<string> {
+  const read = await gitRead('message', dir, hash);
+  if (read !== null) return read;
   return runGit(dir, ['log', '-1', '--format=%B', hash]);
 }
 
@@ -598,6 +613,9 @@ export async function getFileAtRevBuffer(
   filePath: string,
   opts: { filters?: boolean } = {},
 ): Promise<Buffer | null> {
+  // filters は git だけが適用できる (libgit2 は外部フィルターを実行せず、es-git に変換だけの API も無い)
+  const read = opts.filters ? null : await gitRead('blob', dir, rev, filePath);
+  if (read) return read.content && Buffer.from(read.content);
   const args = opts.filters
     ? ['cat-file', '--filters', `${rev}:${filePath}`]
     : ['show', `${rev}:${filePath}`];
@@ -745,10 +763,12 @@ export function parseBranchLines(out: string): BranchInfo[] {
  * 実測済み。
  */
 export async function listBranches(repoPath: string): Promise<BranchInfo[]> {
+  const read = await gitRead('branches', repoPath);
+  if (read) return read;
   const format = [
     '%(refname)',
     '%(refname:short)',
-    '%(objectname:short)',
+    '%(objectname)',
     '%(HEAD)',
     '%(worktreepath)',
     '%(symref)',
@@ -1044,6 +1064,8 @@ export function parseRemotesOutput(out: string): RemoteInfo[] {
  * 他の remote 系関数と同様 NETWORK_TIMEOUT は付与しない。
  */
 export async function listRemotes(dir: string): Promise<RemoteInfo[]> {
+  const read = await gitRead('remotes', dir);
+  if (read) return read;
   const out = await runGit(dir, ['remote', '-v']);
   return parseRemotesOutput(out);
 }
@@ -1155,6 +1177,8 @@ export interface StashEntry {
 }
 
 export async function stashList(dir: string): Promise<StashEntry[]> {
+  const read = await gitRead('stashes', dir);
+  if (read) return read;
   const out = await runGit(dir, ['stash', 'list', `--format=%gd${US}%s`]);
   return out
     .split('\n')
@@ -1204,7 +1228,9 @@ export interface TagInfo {
 }
 
 export async function listTags(dir: string): Promise<TagInfo[]> {
-  const format = ['%(refname:short)', '%(objectname:short)'].join(US);
+  const read = await gitRead('tags', dir);
+  if (read) return read;
+  const format = ['%(refname:short)', '%(objectname)'].join(US);
   const out = await runGit(dir, ['tag', '--sort=-creatordate', `--format=${format}`]);
   return out
     .split('\n')

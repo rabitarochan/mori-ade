@@ -26,8 +26,7 @@ function toOptions(branches: BranchInfo[]): BranchOption[] {
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
-// BranchInfo.hash は短縮、LogEntry.hash は全桁
-const isAt = (b: BranchInfo, commit: LogEntry) => commit.hash.startsWith(b.hash);
+const isAt = (b: BranchInfo, commit: LogEntry) => commit.hash === b.hash;
 
 /**
  * 作成元の候補 (区切り線で分けるグループの並び) と、最初に選んでおく値。

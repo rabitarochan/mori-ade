@@ -3,7 +3,7 @@ import { localNameOf, sourceOptions, switchTargets } from './branchSource';
 import type { BranchInfo, LogEntry } from './types';
 
 const branch = (name: string, hash: string, extra: Partial<BranchInfo> = {}): BranchInfo =>
-  ({ name, hash, remote: false, current: false, worktreePath: null, upstreamFullRef: null, ...extra }) as BranchInfo;
+  ({ name, hash: hash.padEnd(40, '0'), remote: false, current: false, worktreePath: null, upstreamFullRef: null, ...extra }) as BranchInfo;
 const remote = (name: string, hash: string) => branch(name, hash, { remote: true });
 const commit = (hash: string): LogEntry =>
   ({ hash: hash.padEnd(40, '0'), shortHash: hash, subject: 'subject' }) as LogEntry;
