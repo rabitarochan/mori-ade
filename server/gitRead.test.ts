@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { getStatus, listBranches, listRemotes, listTags, listWorktrees, stashList } from './git.js';
+import {
+  getCommitMessage, getFileAtRevBuffer, getStatus, getTreeStatus, listBranches, listFiles, listRemotes, listTags, listWorktrees, stashList,
+} from './git.js';
 import { gitRead, helperEnv, sameConfig } from './gitRead.js';
 
 let root: string;
@@ -30,6 +32,8 @@ async function sameStatus() {
   const read = await gitRead('status', repo);
   expect(read).not.toBeNull();
   expect(read).toEqual(await withCli(() => getStatus(repo)));
+  expect(await gitRead('tree', repo)).toEqual(await withCli(() => getTreeStatus(repo)));
+  expect(await gitRead('files', repo)).toEqual(await withCli(() => listFiles(repo)));
   return read!;
 }
 
@@ -117,10 +121,83 @@ describe('gitRead: git コマンドと同じ答えを返す', { timeout: 60_000 
     write('files/Templates/test.txt', 'x\n');
     write('files/other.txt', 'x\n');
     git('init', '-q', path.join(repo, 'nested'));
+    git('init', '-q', path.join(repo, 'outer/empty-repo'));
     write('nested/x.txt', 'x\n');
     const paths = (await sameStatus()).files.map((f) => f.path);
     expect(paths).toContain('files/.gitignore');
     expect(paths).not.toContain('files/Templates/test.txt');
+  });
+
+  it('ツリーの色分けは中身がすべて未追跡か無視のディレクトリーを 1 件にまとめ、一覧はサブディレクトリーからも読める', async () => {
+    setup('tree');
+    write('.gitignore', 'ign/\n*.log\n');
+    write('src/t.txt', 'x\n');
+    commit('tree');
+    for (const f of ['ign/deep/f', 'new/in/f', 'new/in/z.log', 'new/only/z.log', 'logs/x/z.log', 'src/u.txt', 'src/u.log', 'src/日本語/f']) write(f, 'x\n');
+    for (const d of ['empty', 'src/ign', 'src/holder/ign/deep']) fs.mkdirSync(path.join(repo, d), { recursive: true });
+    write('a.txt', 'changed\n');
+    write('added.txt', 'x\n');
+    git('add', 'added.txt');
+    await sameStatus();
+    const tree = await gitRead('tree', repo);
+    expect(tree).toContainEqual({ path: 'new', state: 'new', dir: true });
+    expect(tree).toContainEqual({ path: 'logs', state: 'ignored', dir: true });
+    expect(tree).toContainEqual({ path: 'added.txt', state: 'new', dir: false });
+
+    const sub = path.join(repo, 'src');
+    expect(await listFiles(sub)).toEqual(await withCli(() => listFiles(sub)));
+    expect(await listFiles(sub)).toEqual(['u.txt', '日本語/f', 't.txt']);
+    git('config', 'status.showUntrackedFiles', 'no');
+    expect(await gitRead('tree', repo)).toBeNull();
+    git('config', '--unset', 'status.showUntrackedFiles');
+    git('add', '-f', 'ign/deep/f');
+    write('ign/deep/other', 'x\n');
+    expect(await gitRead('tree', repo)).toBeNull();
+    expect(await getTreeStatus(repo)).toContainEqual({ path: 'ign/deep/other', state: 'ignored', dir: false });
+  });
+
+  it('コミットの本文と、コミット・インデックス・競合の各版のファイル', async () => {
+    setup('blobs');
+    const bytes = Buffer.from([0x82, 0xa0, 0x0d, 0x0a, 0x00, 0xff]);
+    fs.writeFileSync(path.join(repo, 'sub.bin'), bytes);
+    fs.writeFileSync(path.join(root, 'message.txt'), '件名\n\n本文 1\n\n本文 2\n');
+    git('add', '-A');
+    git('commit', '-q', '-F', path.join(root, 'message.txt'));
+    const head = git('rev-parse', 'HEAD').trim();
+    for (const hash of [head, head.slice(0, 7), git('rev-parse', 'HEAD^').trim()]) {
+      expect(await gitRead('message', repo, hash)).toBe(await withCli(() => getCommitMessage(repo, hash)));
+    }
+    git('switch', '-q', '-c', 'other');
+    write('a.txt', 'other\n');
+    write('dir/x.txt', 'x\n');
+    commit('other');
+    git('switch', '-q', 'main');
+    write('a.txt', 'main\n');
+    commit('main');
+    expect(() => git('merge', 'other')).toThrow();
+
+    const same = async (rev: string, file: string) => {
+      const read = await gitRead('blob', repo, rev, file);
+      expect(read).not.toBeNull();
+      const content = read!.content && Buffer.from(read!.content);
+      expect(content).toEqual(await withCli(() => getFileAtRevBuffer(repo, rev, file)));
+      return content;
+    };
+    expect(await same(head, 'sub.bin')).toEqual(bytes);
+    expect(await same(`${head}^`, 'sub.bin')).toBeNull();
+    expect(await same('HEAD', '日本語 と空白.txt')).not.toBeNull();
+    expect(await same(':0', 'b.txt')).not.toBeNull();
+    expect(await same(':0', 'a.txt')).toBeNull();
+    expect(new Set([await same(':1', 'a.txt'), await same(':2', 'a.txt'), await same(':3', 'a.txt')].map(String)).size).toBe(3);
+    expect(await getFileAtRevBuffer(repo, 'HEAD', 'B.TXT')).toBeNull();
+    expect(await getFileAtRevBuffer(repo, ':0', 'B.TXT')).toBeNull();
+    // 最初のコミットには親が無い
+    const first = git('rev-list', '--max-parents=0', 'HEAD').trim();
+    expect(await getFileAtRevBuffer(repo, `${first}^`, 'a.txt')).toBeNull();
+    for (const file of ['dir', './a.txt', 'dir/../a.txt', 'dir\\x.txt']) expect(await gitRead('blob', repo, 'other', file)).toBeNull();
+
+    git('replace', head, `${head}^`);
+    expect(await gitRead('message', repo, head)).toBeNull();
   });
 
   it('改行だけの違いを変更と見なさない', async () => {
@@ -176,6 +253,10 @@ describe('gitRead: git コマンドと同じ答えを返す', { timeout: 60_000 
     expect((await sameStatus()).files.map((f) => f.staged + f.unstaged)).toEqual(['AM', '.A']);
     fs.rmSync(path.join(repo, 'n.txt'));
     await sameStatus();
+    // 作業ツリーだけの名前の変更
+    fs.renameSync(path.join(repo, 'a.txt'), path.join(repo, 'moved.txt'));
+    git('add', '-N', 'moved.txt');
+    expect(await gitRead('status', repo)).toBeNull();
   });
 
   it.runIf(process.platform !== 'win32')('実行権限の変更・シンボリックリンク・大文字小文字だけ違う名前', async () => {

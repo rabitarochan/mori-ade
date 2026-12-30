@@ -201,6 +201,12 @@ export async function init(dir: string): Promise<void> {
 
 /** Tracked + untracked (non-ignored) files, root-relative with forward slashes. */
 export async function listFiles(dir: string): Promise<string[]> {
+  const root = resolveGitRoot(dir);
+  const read = root && await gitRead('files', root);
+  if (read) {
+    const sub = path.relative(root, dir).replaceAll(path.sep, '/');
+    return sub ? read.filter((file) => file.startsWith(`${sub}/`)).map((file) => file.slice(sub.length + 1)) : read;
+  }
   // -z: NUL separators and no C-quoting — non-ASCII paths arrive as raw UTF-8
   const out = await runGit(dir, ['ls-files', '--cached', '--others', '--exclude-standard', '-z']);
   return out.split('\0').filter(Boolean);
@@ -379,6 +385,8 @@ export interface TreeStatusEntry {
  * directories or individual files. Throws on a non-git directory.
  */
 export async function getTreeStatus(dir: string): Promise<TreeStatusEntry[]> {
+  const read = await gitRead('tree', dir);
+  if (read) return read;
   // Default (normal) untracked mode so fully-untracked / fully-ignored directories
   // collapse into a single "dir/" entry instead of expanding into thousands of
   // files (e.g. node_modules). Descendants are colored by prefix on the client.
@@ -569,6 +577,8 @@ export async function getCommitFiles(dir: string, hash: string): Promise<CommitF
 
 /** Full raw commit message (subject + blank line + body, if any) for a single commit. */
 export async function getCommitMessage(dir: string, hash: string): Promise<string> {
+  const read = await gitRead('message', dir, hash);
+  if (read !== null) return read;
   return runGit(dir, ['log', '-1', '--format=%B', hash]);
 }
 
@@ -603,6 +613,9 @@ export async function getFileAtRevBuffer(
   filePath: string,
   opts: { filters?: boolean } = {},
 ): Promise<Buffer | null> {
+  // filters は git だけが適用できる (libgit2 は外部フィルターを実行せず、es-git に変換だけの API も無い)
+  const read = opts.filters ? null : await gitRead('blob', dir, rev, filePath);
+  if (read) return read.content && Buffer.from(read.content);
   const args = opts.filters
     ? ['cat-file', '--filters', `${rev}:${filePath}`]
     : ['show', `${rev}:${filePath}`];

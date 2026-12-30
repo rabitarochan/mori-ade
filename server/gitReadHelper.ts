@@ -3,11 +3,13 @@ import path from 'node:path';
 import {
   openDefaultConfig,
   openRepository,
+  type Commit,
   type Config,
+  type IndexStage,
   type Repository,
   type Status,
 } from 'es-git';
-import type { BranchInfo, BranchStatus, RemoteInfo, StashEntry, StatusFile, TagInfo, WorktreeInfo } from './git.js';
+import type { BranchInfo, BranchStatus, RemoteInfo, StashEntry, StatusFile, TagInfo, TreeStatusEntry, WorktreeInfo } from './git.js';
 
 /**
  * Git の読み取りだけを libgit2 (es-git) で行う補助プロセス。gitRead.ts が fork する。
@@ -27,9 +29,14 @@ export interface GitReadResults {
   worktrees: WorktreeInfo[];
   branches: BranchInfo[];
   stashes: StashEntry[];
+  tree: TreeStatusEntry[];
+  files: string[];
+  message: string;
+  /** content が null = その版にファイルが無い */
+  blob: { content: Uint8Array | null };
 }
 export type GitReadOp = keyof GitReadResults;
-export interface GitReadRequest { id: number; op: GitReadOp; dir: string }
+export interface GitReadRequest { id: number; op: GitReadOp; dir: string; args: string[] }
 export type GitReadReply =
   | { ready: true; config: [name: string, value: string][] }
   | { id: number; value: GitReadResults[GitReadOp] }
@@ -123,31 +130,30 @@ const indexState = (s: Status): string =>
 const worktreeState = (s: Status): string =>
   s.wtModified ? 'M' : s.wtDeleted ? 'D' : s.wtTypechange ? 'T' : '.';
 
-function readStatus(repo: Repository): GitReadResults['status'] {
-  const config = repo.config();
-  if (config.findString('core.sparsecheckout') === 'true') unsupported('sparse checkout');
-  const branch = readBranch(repo);
+/** untracked / ignored のうち、末尾が `/` のものはディレクトリー。 */
+function scanStatus(repo: Repository): { changed: StatusFile[]; conflicted: StatusFile[]; untracked: string[]; ignored: string[] } {
+  if (repo.submodules().length > 0) unsupported('サブモジュール');
+  if (repo.config().findString('core.sparsecheckout') === 'true') unsupported('sparse checkout');
   const changed: StatusFile[] = [];
   const conflicted: StatusFile[] = [];
-  const untracked: StatusFile[] = [];
+  const untracked: string[] = [];
+  const ignored: string[] = [];
 
   // git は、無視されたディレクトリーの中を「!」で戻せない。libgit2 は戻してしまうことがある
-  // (例: `*` と `!Templates/*`) ので、親のどれかが無視されていれば外す
+  // (例: `*` と `!Templates/*`) ので、親のどれかが無視されていれば無視とする
   const ignoredDirs = new Map<string, boolean>();
   const insideIgnored = (file: string): boolean => {
     const slash = file.replace(/\/$/, '').lastIndexOf('/');
     if (slash < 0) return false;
     const parent = file.slice(0, slash);
-    let ignored = ignoredDirs.get(parent);
-    if (ignored === undefined) {
-      ignored = insideIgnored(parent) || repo.isPathIgnored(`${parent}/`);
-      ignoredDirs.set(parent, ignored);
+    let result = ignoredDirs.get(parent);
+    if (result === undefined) {
+      result = insideIgnored(parent) || repo.isPathIgnored(`${parent}/`);
+      ignoredDirs.set(parent, result);
     }
-    return ignored;
+    return result;
   };
 
-  let added = false;
-  let deleted = false;
   const entries = collect(repo.statuses().iter()).map((entry) => ({ file: entry.path(), s: entry.status() }));
   entries.sort((a, b) => (a.file < b.file ? -1 : 1));
   for (const { file, s } of entries) {
@@ -169,22 +175,101 @@ function readStatus(repo: Repository): GitReadResults['status'] {
         || typeof repo.getAttr(file, 'working-tree-encoding') === 'string')) {
         unsupported('外部フィルターか文字コード変換の対象ファイル');
       }
-      added ||= staged === 'A';
-      deleted ||= staged === 'D';
       changed.push({ ...base, staged, unstaged, untracked: false, conflicted: false });
     }
-    if (s.wtNew && !insideIgnored(file)) {
-      untracked.push({ ...base, staged: '.', unstaged: '?', untracked: true, conflicted: false });
-    }
+    // libgit2 は、ファイルがまだ無い入れ子のリポジトリーを「無視」と答える。git は未追跡とする
+    const emptyRepo = s.ignored && file.endsWith('/') && !repo.isPathIgnored(file) && fs.existsSync(path.join(repo.workdir()!, file, '.git'));
+    if (s.wtNew || s.ignored) ((s.wtNew || emptyRepo) && !insideIgnored(file) ? untracked : ignored).push(file);
   }
   // 名前の変更と見なす基準が git と揃う保証がない
-  if (added && deleted) unsupported('ステージに追加と削除の両方がある');
+  for (const side of ['staged', 'unstaged'] as const) {
+    if (changed.some((f) => f[side] === 'A') && changed.some((f) => f[side] === 'D')) unsupported('追加と削除の両方がある');
+  }
+  return { changed, conflicted, untracked, ignored };
+}
 
+function readStatus(repo: Repository): GitReadResults['status'] {
+  const branch = readBranch(repo);
+  const { changed, conflicted, untracked } = scanStatus(repo);
   branch.staged = changed.filter((f) => f.staged !== '.').length;
   branch.unstaged = changed.filter((f) => f.unstaged !== '.').length;
   branch.conflicted = conflicted.length;
   branch.untracked = untracked.length;
-  return { branch, files: [...changed, ...conflicted, ...untracked] };
+  return {
+    branch,
+    files: [...changed, ...conflicted, ...untracked.map((file) => (
+      { path: file, origPath: null, staged: '.', unstaged: '?', untracked: true, conflicted: false }
+    ))],
+  };
+}
+
+/** `a/b/c` の親を、上から順に `a/`、`a/b/` と返す。 */
+function parents(file: string): string[] {
+  const out: string[] = [];
+  for (let i = file.indexOf('/'); i >= 0 && i < file.length - 1; i = file.indexOf('/', i + 1)) out.push(file.slice(0, i + 1));
+  return out;
+}
+
+function hasFile(dir: string): boolean {
+  return fs.readdirSync(dir, { withFileTypes: true }).some((e) => !e.isDirectory() || hasFile(path.join(dir, e.name)));
+}
+
+/** libgit2 は Windows と macOS で大文字小文字を区別せずに並べるので、git と同じ順に並べ直す。 */
+const indexPaths = (repo: Repository): string[] => collect(repo.index().entries()).map((entry) => entry.path.toString('utf8')).sort();
+
+/** `git status --ignored` と同じく、中身がすべて未追跡 (または無視) のディレクトリーは 1 件にまとめる。 */
+function readTree(repo: Repository): TreeStatusEntry[] {
+  if ((repo.config().findString('status.showuntrackedfiles') ?? 'normal') !== 'normal') unsupported('未追跡ファイルの表示の設定');
+  const { changed, conflicted, untracked, ignored } = scanStatus(repo);
+  const occupied = new Set(indexPaths(repo).flatMap(parents));
+  // libgit2 は、この中にある無視されたファイルを答えない
+  if ([...occupied].some((dir) => repo.isPathIgnored(dir))) unsupported('無視されたディレクトリーに追跡中のファイルがある');
+  const collapse = (files: string[]) => [...new Set(files.map((file) => parents(file).find((dir) => !occupied.has(dir)) ?? file))].sort();
+  const entry = (state: TreeStatusEntry['state']) => (file: string): TreeStatusEntry => (
+    file.endsWith('/') ? { path: file.slice(0, -1), state, dir: true } : { path: file, state, dir: false }
+  );
+
+  const news = collapse(untracked).map(entry('new'));
+  for (const file of untracked) for (const dir of parents(file)) occupied.add(dir);
+  // git は、ファイルが 1 つも無いディレクトリーを出さない
+  const visible = ignored.filter((file) => !file.endsWith('/') || hasFile(path.join(repo.workdir()!, file)));
+  return [
+    ...changed.map((f) => entry(f.staged === 'A' || f.unstaged === 'A' ? 'new' : 'modified')(f.path)),
+    ...conflicted.map((f) => entry('modified')(f.path)),
+    ...news,
+    ...collapse(visible).map(entry('ignored')),
+  ];
+}
+
+function findCommit(repo: Repository, rev: string): Commit {
+  const oid = repo.revparseSingle(rev);
+  if (repo.findReference(`refs/replace/${oid}`)) unsupported('置き換えられたコミット');
+  return repo.getCommit(oid);
+}
+
+function readMessage(repo: Repository, hash: string): string {
+  const message = findCommit(repo, hash).message();
+  // ISO-2022-JP は UTF-8 としても読めてしまう。git は文字コードを変換して返す
+  if (message.includes('\x1b')) unsupported('UTF-8 以外のコミットメッセージ');
+  return `${message}\n`; // git log は末尾に改行を足す
+}
+
+const STAGES: Record<string, IndexStage> = { ':0': 'Normal', ':1': 'Ancestor', ':2': 'Ours', ':3': 'Theirs' };
+
+function readBlob(repo: Repository, rev: string, file: string): GitReadResults['blob'] {
+  if (file.includes('\\') || file.split('/').some((part) => part === '' || part === '.' || part === '..')) unsupported('特別な意味を持つパス');
+  let oid: string | undefined;
+  if (rev.startsWith(':')) {
+    const entry = repo.index().getByPath(file, STAGES[rev]);
+    // Windows と macOS では大文字小文字を区別せずに見つけてしまう
+    if (entry && entry.path.toString('utf8') !== file) unsupported('大文字小文字だけ違うパス');
+    oid = entry?.id;
+  } else {
+    const entry = findCommit(repo, rev).tree().getPath(file);
+    if (entry && entry.type() !== 'Blob') unsupported('ファイルではないパス');
+    oid = entry?.id();
+  }
+  return { content: oid === undefined ? null : repo.getObject(oid).peelToBlob().content() };
 }
 
 function readTags(repo: Repository): TagInfo[] {
@@ -308,7 +393,7 @@ function readStashes(repo: Repository): StashEntry[] {
   }));
 }
 
-async function read({ op, dir }: GitReadRequest): Promise<GitReadResults[GitReadOp]> {
+async function read({ op, dir, args }: GitReadRequest): Promise<GitReadResults[GitReadOp]> {
   const repo = await openRepository(dir);
   if (repo.isBare()) unsupported('作業ツリーが無い');
   if (op === 'tags') return readTags(repo);
@@ -316,7 +401,10 @@ async function read({ op, dir }: GitReadRequest): Promise<GitReadResults[GitRead
   if (op === 'worktrees') return readWorktrees(repo).map(({ ref: _ref, ...w }) => ({ ...w, path: path.resolve(w.path) }));
   if (op === 'branches') return readBranches(repo);
   if (op === 'stashes') return readStashes(repo);
-  if (repo.submodules().length > 0) unsupported('サブモジュール');
+  if (op === 'message') return readMessage(repo, args[0]);
+  if (op === 'blob') return readBlob(repo, args[0], args[1]);
+  if (op === 'tree') return readTree(repo);
+  if (op === 'files') return [...scanStatus(repo).untracked, ...indexPaths(repo)];
   return readStatus(repo);
 }
 

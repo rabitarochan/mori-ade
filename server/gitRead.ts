@@ -8,7 +8,7 @@ import { gitRunner } from './gitRunner.js';
 import { metrics } from './metrics/index.js';
 
 /**
- * 繰り返し走る Git の読み取りを、git を起動せずに常駐の補助プロセス (gitReadHelper.ts) で行う。
+ * Git の読み取りのうち、繰り返し走るものと簡単に移せるものを、git を起動せずに常駐の補助プロセス (gitReadHelper.ts) で行う。
  *
  * なぜ必要か (2026-12-30 実測、Windows): `where.exe` でも起動に中央値 63ms、15〜20% の起動では
  * さらに約 850ms かかる。libgit2 なら同じ PC で `status` が 8ms で終わる。Linux と macOS でも同じ
@@ -143,7 +143,7 @@ async function startHelper(): Promise<ChildProcess | null> {
 }
 
 /** 補助プロセスで読む。読めない・git と同じ答えになる保証がないときは null。 */
-export async function gitRead<Op extends GitReadOp>(op: Op, dir: string): Promise<GitReadResults[Op] | null> {
+export async function gitRead<Op extends GitReadOp>(op: Op, dir: string, ...args: string[]): Promise<GitReadResults[Op] | null> {
   if (process.env.MORI_GIT_READ === 'cli' || crashes >= MAX_CRASHES) return null;
   helper ??= startHelper().catch(() => {
     crashes += 1;
@@ -164,7 +164,7 @@ export async function gitRead<Op extends GitReadOp>(op: Op, dir: string): Promis
       resolve(result);
     };
     pending.set(id, settle);
-    child.send({ id, op, dir } satisfies GitReadRequest, (err) => { if (err) settle(null); });
+    child.send({ id, op, dir, args } satisfies GitReadRequest, (err) => { if (err) settle(null); });
   });
   (value === null ? fallbacks : hits).add();
   return value as GitReadResults[Op] | null;
